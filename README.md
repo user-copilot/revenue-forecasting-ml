@@ -1,4 +1,4 @@
-# Demand Forecasting for a $20M Manufacturer
+# Revenue Forecasting for a $20M Manufacturer
 
 **Languages / Мови:** [English](#english) | [Українська](#українська)
 
