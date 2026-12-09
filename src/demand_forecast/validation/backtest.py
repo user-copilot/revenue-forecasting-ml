@@ -48,10 +48,22 @@ class ModelValidationResults:
     overall_metrics: dict[str, float]
 
 
+@dataclass(frozen=True)
+class FinalTestHorizonResults:
+    """Metrics and observation coverage for one final-test horizon."""
+
+    horizon: int
+    metrics: dict[str, float]
+    n_windows: int
+    n_observations_used: int
+    n_observations_unused: int
+
+
 def calculate_metrics(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     y_train: np.ndarray | None = None,
+    seasonality: int = 12,
 ) -> dict[str, float]:
     """
     Calculate evaluation metrics.
@@ -59,24 +71,24 @@ def calculate_metrics(
     Args:
         y_true: Actual values
         y_pred: Predicted values
-        y_train: Training target values (needed for MASE)
+        y_train: Training target values (needed for seasonal MASE)
+        seasonality: Seasonal period used to scale MASE (12 for monthly annual seasonality).
 
     Returns:
         Dictionary with MAE, RMSE, WAPE, MASE.
     """
-    y_true = np.asarray(y_true)
-    y_pred = np.asarray(y_pred)
+    y_true = np.asarray(y_true, dtype=float).reshape(-1)
+    y_pred = np.asarray(y_pred, dtype=float).reshape(-1)
+    if y_true.shape != y_pred.shape:
+        raise ValueError("y_true and y_pred must have the same shape")
 
-    # Mask for valid (non-NaN) values
-    mask = ~np.isnan(y_true) & ~np.isnan(y_pred)
+    # Exclude missing and infinite pairs consistently from every metric.
+    mask = np.isfinite(y_true) & np.isfinite(y_pred)
     if not mask.any():
         return {"mae": np.nan, "rmse": np.nan, "wape": np.nan, "mase": np.nan}
 
     y_true = y_true[mask]
     y_pred = y_pred[mask]
-
-    if len(y_true) == 0:
-        return {"mae": np.nan, "rmse": np.nan, "wape": np.nan, "mase": np.nan}
 
     # MAE
     mae = float(np.mean(np.abs(y_true - y_pred)))
@@ -92,13 +104,19 @@ def calculate_metrics(
     else:
         wape = np.nan
 
-    # MASE (Mean Absolute Scaled Error)
-    # Requires in-sample naive forecast errors for scaling
-    if y_train is not None and len(y_train) > 1:
-        # In-sample naive forecast (lag-1)
-        naive_errors = np.abs(y_train[1:] - y_train[:-1])
-        if len(naive_errors) > 0 and np.mean(naive_errors) > 0:
-            mase = float(mae / np.mean(naive_errors))
+    # Seasonal MASE: scale by in-sample seasonal-naive errors (lag 12
+    # for monthly data). Missing pairs are excluded without bridging gaps.
+    if isinstance(seasonality, bool) or not isinstance(seasonality, int) or seasonality < 1:
+        raise ValueError("seasonality must be a positive integer")
+    if y_train is not None:
+        train_values = np.asarray(y_train, dtype=float).reshape(-1)
+        if len(train_values) > seasonality:
+            seasonal_actual = train_values[seasonality:]
+            seasonal_naive = train_values[:-seasonality]
+            valid_pairs = np.isfinite(seasonal_actual) & np.isfinite(seasonal_naive)
+            seasonal_errors = np.abs(seasonal_actual[valid_pairs] - seasonal_naive[valid_pairs])
+            scale = float(np.mean(seasonal_errors)) if len(seasonal_errors) else np.nan
+            mase = float(mae / scale) if scale > 0 and np.isfinite(scale) else np.nan
         else:
             mase = np.nan
     else:
@@ -120,7 +138,7 @@ def aggregate_metrics(window_metrics: list[dict[str, float]]) -> dict[str, float
     keys = window_metrics[0].keys()
     aggregated = {}
     for key in keys:
-        values = [m[key] for m in window_metrics if not np.isnan(m[key])]
+        values = [m[key] for m in window_metrics if np.isfinite(m[key])]
         aggregated[key] = float(np.mean(values)) if values else np.nan
     return aggregated
 
@@ -139,12 +157,24 @@ def expanding_window_indices(
         n_total: Total number of observations
         initial_train: Initial training window size
         horizon: Forecast horizon
-        step: Step between windows (1 for overlapping, horizon for non-overlapping)
-        gap: Gap between train and test
+        step: Number of observations by which the forecast origin advances.
+        gap: Excluded observations between the training end and test start.
+             Previous complete test windows are included in the next training window.
 
     Returns:
         List of (train_start, train_end, test_start, test_end) tuples.
     """
+    for name, value, minimum in (
+        ("n_total", n_total, 1),
+        ("initial_train", initial_train, 1),
+        ("horizon", horizon, 1),
+        ("step", step, 1),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ValueError(f"{name} must be an integer greater than or equal to {minimum}")
+    if isinstance(gap, bool) or not isinstance(gap, int) or gap < 0:
+        raise ValueError("gap must be a non-negative integer")
+
     windows = []
     train_end = initial_train
 
@@ -154,7 +184,7 @@ def expanding_window_indices(
         test_end = test_start + horizon
 
         windows.append((train_start, train_end, test_start, test_end))
-        train_end += step
+        train_end += step + gap
 
     return windows
 
@@ -183,23 +213,24 @@ def _predict_recursive_at_origin(
         raise ValueError("Forecast horizon exceeds available future rows")
 
     if hasattr(model, "predict_recursive"):
-        return model.predict_recursive(horizon, history_df, target_col, future_df)
+        predictions = model.predict_recursive(horizon, history_df, target_col, future_df)
     else:
         # Fallback: direct prediction (not recursive)
         future_features, _ = prepare_future_features(
             history_df, future_df.iloc[:horizon].copy(), target_col
         )
-        return model.predict(future_features)
+        predictions = model.predict(future_features)
+
+    return np.asarray(predictions, dtype=float).reshape(-1)
 
 
 def run_walkforward_validation(
     df: pd.DataFrame,
     model_factory: Callable,
     model_name: str,
-    horizons: list[int] = None,
-    initial_train: int = None,
+    horizons: list[int] | None = None,
+    initial_train: int | None = None,
     gap: int = 0,
-    step: int = 1,
     target_col: str = "total_revenue",
 ) -> ModelValidationResults:
     """
@@ -210,43 +241,74 @@ def run_walkforward_validation(
     using only historical data available at that origin.
 
     Args:
-        df: Full dataset (development period only, 82 months)
+        df: Development-period data only; its actual length determines the windows.
         model_factory: Callable that returns a fresh model instance
         model_name: Name of the model
-        horizons: List of forecast horizons to evaluate
+        horizons: Positive forecast horizons to evaluate
         initial_train: Initial training window size
-        gap: Gap between train and test
-        step: Step between windows
+        gap: Non-negative gap between train and test
         target_col: Target column name
 
     Returns:
         ModelValidationResults with per-horizon and overall metrics.
+
+    Raises:
+        ValueError: If the input data or validation parameters are invalid,
+            or if there is not enough history for a complete window.
     """
+    if df.empty:
+        raise ValueError("Development data must contain at least one observation")
+    required_columns = {"date", target_col}
+    missing_columns = required_columns.difference(df.columns)
+    if missing_columns:
+        raise ValueError(f"Development data is missing required columns: {sorted(missing_columns)}")
+    if df["date"].isna().any() or not df["date"].is_monotonic_increasing:
+        raise ValueError("Development dates must be non-null and sorted in ascending order")
+    if df["date"].duplicated().any():
+        raise ValueError("Development dates must be unique")
+    target_values = pd.to_numeric(df[target_col], errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(target_values).all():
+        raise ValueError(f"Development target '{target_col}' must contain only finite values")
+    if not callable(model_factory):
+        raise ValueError("model_factory must be callable")
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise ValueError("model_name must be a non-empty string")
+
     if horizons is None:
         horizons = [1, 3, 12]
+    if not horizons:
+        raise ValueError("horizons must contain at least one positive integer")
+    if len(set(horizons)) != len(horizons):
+        raise ValueError("horizons must not contain duplicates")
+    if any(isinstance(h, bool) or not isinstance(h, int) or h < 1 for h in horizons):
+        raise ValueError("every horizon must be a positive integer")
+
     if initial_train is None:
         initial_train = config.validation.initial_train_size
+    if isinstance(initial_train, bool) or not isinstance(initial_train, int) or initial_train < 1:
+        raise ValueError("initial_train must be a positive integer")
+    if isinstance(gap, bool) or not isinstance(gap, int) or gap < 0:
+        raise ValueError("gap must be a non-negative integer")
 
-    # Development period size (Jan 2019 - Oct 2025 = 82 months)
-    dev_size = 82
-
+    dev_size = len(df)
     horizon_results = {}
 
     for horizon in horizons:
-        # For 3-month and 12-month horizons, use non-overlapping windows (step = horizon)
-        # For 1-month horizon, use step = 1 (overlapping)
-        if horizon > 1:
-            window_step = horizon
-        else:
-            window_step = step
-
+        # Approved methodology: non-overlapping test windows, step equals horizon.
         windows = expanding_window_indices(
             n_total=dev_size,
             initial_train=initial_train,
             horizon=horizon,
-            step=window_step,
+            step=horizon,
             gap=gap,
         )
+        if not windows:
+            minimum_size = initial_train + gap + horizon
+            raise ValueError(
+                f"Development data has {dev_size} observations; at least "
+                f"{minimum_size} are required for horizon={horizon}, "
+                f"initial_train={initial_train}, gap={gap}"
+            )
 
         validation_windows = []
 
@@ -258,9 +320,8 @@ def run_walkforward_validation(
             test_df = df.iloc[test_start:test_end].copy()
             y_true = test_df[target_col].values[:horizon]
 
-            # Skip if not enough test data
-            if len(y_true) < horizon:
-                continue
+            if len(y_true) != horizon:
+                raise RuntimeError("Generated validation window does not contain a full horizon")
 
             # Fit model on training data
             model = model_factory()
@@ -280,6 +341,13 @@ def run_walkforward_validation(
                 # Recursive multi-step: predict horizon steps from forecast origin
                 # Use only training data as history
                 y_pred = _predict_recursive_at_origin(model, train_df, test_df, horizon, target_col)
+
+            y_pred = np.asarray(y_pred, dtype=float).reshape(-1)
+            if len(y_pred) != horizon:
+                raise ValueError(
+                    f"Model '{model_name}' returned {len(y_pred)} predictions "
+                    f"for horizon={horizon}; expected {horizon}"
+                )
 
             # Create validation window
             val_window = ValidationWindow(
@@ -330,113 +398,135 @@ def evaluate_on_final_test(
     df_test: pd.DataFrame,
     model_factory: Callable,
     model_name: str,
-    horizons: list[int] = None,
+    horizons: list[int] | None = None,
     target_col: str = "total_revenue",
-) -> dict[int, dict[str, float]]:
+) -> dict[int, FinalTestHorizonResults]:
     """
-    Evaluate a model on the final independent test set.
+    Evaluate a fixed model on a variable-length independent final test set.
 
-    Evaluation design per specification:
-    - 1-month horizon: rolling one-step-ahead, 12 predictions.
-      Actual revenue from completed test month used as input for next month.
-    - 3-month horizon: four consecutive non-overlapping 3-month windows.
-      At each new origin, actual observations from previous test window used.
-      Within each window, predictions are recursive.
-    - 12-month horizon: one fixed-origin recursive forecast for entire 12 months.
-      No actual test observations enter features during this forecast.
+    The model is fitted once on all development data and is never refitted on
+    final-test observations. For horizon=1, every test observation is evaluated
+    sequentially. For longer horizons, complete non-overlapping blocks are
+    evaluated; actuals from completed blocks become available as history at the
+    next origin. Any trailing incomplete block is excluded and reported.
 
     Args:
-        df_dev: Development data (82 months)
-        df_test: Final test data (12 months)
-        model_factory: Callable that returns a fresh model instance
-        model_name: Name of the model
-        horizons: List of horizons to evaluate
-        target_col: Target column name
+        df_dev: Development data used for the single model fit.
+        df_test: Chronologically subsequent final-test observations.
+        model_factory: Callable that returns a fresh model instance.
+        model_name: Name used in validation error messages.
+        horizons: Positive forecast horizons to evaluate.
+        target_col: Target variable name.
 
     Returns:
-        Dictionary mapping horizon to metrics.
+        Per-horizon metrics and explicit counts of used/unused test observations.
+
+    Raises:
+        ValueError: If either data frame or the evaluation parameters are invalid.
     """
+    if df_dev.empty:
+        raise ValueError("Development data must not be empty")
+    if df_test.empty:
+        raise ValueError("Final Test is empty; independent evaluation cannot be performed")
+
+    for label, frame in (("Development", df_dev), ("Final Test", df_test)):
+        missing = {"date", target_col}.difference(frame.columns)
+        if missing:
+            raise ValueError(f"{label} data is missing required columns: {sorted(missing)}")
+        if frame["date"].isna().any() or not frame["date"].is_monotonic_increasing:
+            raise ValueError(f"{label} dates must be non-null and sorted in ascending order")
+        if frame["date"].duplicated().any():
+            raise ValueError(f"{label} dates must be unique")
+        values = pd.to_numeric(frame[target_col], errors="coerce").to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(f"{label} target '{target_col}' must contain only finite values")
+
+    if df_test["date"].iloc[0] <= df_dev["date"].iloc[-1]:
+        raise ValueError("Final Test dates must begin after the Development period")
+    if not callable(model_factory):
+        raise ValueError("model_factory must be callable")
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise ValueError("model_name must be a non-empty string")
+
     if horizons is None:
         horizons = [1, 3, 12]
+    if not horizons:
+        raise ValueError("horizons must contain at least one positive integer")
+    if any(isinstance(h, bool) or not isinstance(h, int) or h < 1 for h in horizons):
+        raise ValueError("every horizon must be a positive integer")
+    if len(set(horizons)) != len(horizons):
+        raise ValueError("horizons must not contain duplicates")
 
-    results = {}
-
-    # Train on full development data
+    # Fit exactly once. Final-test actuals are used only as later-origin history.
     model = model_factory()
     features_dev = prepare_features(df_dev, target_col)
     model.fit(features_dev.X, features_dev.y)
 
+    results: dict[int, FinalTestHorizonResults] = {}
+    n_test = len(df_test)
+
     for horizon in horizons:
+        y_true_all: list[float] = []
+        y_pred_all: list[float] = []
+
         if horizon == 1:
-            # 1-month horizon: rolling one-step-ahead
-            # Use actual test observations as they become available
-            y_pred = []
-            y_true = []
+            n_windows = n_test
+            n_used = n_test
             current_history = df_dev.copy()
+            for index in range(n_test):
+                test_row = df_test.iloc[[index]].copy()
+                prediction = _predict_recursive_at_origin(
+                    model, current_history, test_row, 1, target_col
+                )
+                if len(prediction) != 1:
+                    raise ValueError(
+                        f"Model '{model_name}' returned {len(prediction)} predictions "
+                        "for horizon=1; expected 1"
+                    )
+                y_pred_all.append(float(prediction[0]))
+                y_true_all.append(float(test_row[target_col].iloc[0]))
 
-            for i in range(len(df_test)):
-                # Prepare features for next month
-                test_row = df_test.iloc[[i]].copy()
-                future_features, _ = prepare_future_features(current_history, test_row, target_col)
-                pred = model.predict(future_features)
-                y_pred.append(pred[0])
-                y_true.append(test_row[target_col].values[0])
-
-                # Append actual to history for next iteration
                 new_row = test_row.copy()
                 new_row["is_historical"] = 1
                 current_history = pd.concat([current_history, new_row], ignore_index=True)
-
-            metrics = calculate_metrics(
-                np.array(y_true), np.array(y_pred), df_dev[target_col].values
-            )
-            results[horizon] = metrics
-
-        elif horizon == 3:
-            # 3-month horizon: four non-overlapping windows
-            y_pred_all = []
-            y_true_all = []
-
-            for window_idx in range(4):  # 4 windows of 3 months = 12 months
-                window_start = window_idx * 3
-                window_end = window_start + 3
-
-                if window_end > len(df_test):
-                    break
-
-                # History for this origin: dev + all previous test windows
-                if window_idx == 0:
-                    history_df = df_dev.copy()
+        else:
+            n_windows = n_test // horizon
+            n_used = n_windows * horizon
+            for window_index in range(n_windows):
+                start = window_index * horizon
+                end = start + horizon
+                previous_test = df_test.iloc[:start].copy()
+                if not previous_test.empty:
+                    previous_test["is_historical"] = 1
+                    history_df = pd.concat([df_dev, previous_test], ignore_index=True)
                 else:
-                    prev_test = df_test.iloc[:window_start].copy()
-                    prev_test["is_historical"] = 1
-                    history_df = pd.concat([df_dev, prev_test], ignore_index=True)
+                    history_df = df_dev.copy()
 
-                # Recursive prediction for 3 steps
-                future_window = df_test.iloc[window_start:window_end].copy()
-                window_pred = _predict_recursive_at_origin(
-                    model, history_df, future_window, 3, target_col
+                future_window = df_test.iloc[start:end].copy()
+                predictions = _predict_recursive_at_origin(
+                    model, history_df, future_window, horizon, target_col
                 )
-                y_pred_all.extend(window_pred)
+                if len(predictions) != horizon:
+                    raise ValueError(
+                        f"Model '{model_name}' returned {len(predictions)} predictions "
+                        f"for horizon={horizon}; expected {horizon}"
+                    )
+                y_pred_all.extend(float(value) for value in predictions)
+                y_true_all.extend(
+                    float(value) for value in future_window[target_col].to_numpy(dtype=float)
+                )
 
-                # Actuals for this window
-                window_true = df_test.iloc[window_start:window_end][target_col].values
-                y_true_all.extend(window_true)
-
-            metrics = calculate_metrics(
-                np.array(y_true_all), np.array(y_pred_all), df_dev[target_col].values
-            )
-            results[horizon] = metrics
-
-        elif horizon == 12:
-            # 12-month horizon: single fixed-origin recursive forecast
-            # No actual test observations used during forecast
-            y_pred = _predict_recursive_at_origin(
-                model, df_dev, df_test.iloc[:12].copy(), 12, target_col
-            )
-            y_true = df_test[target_col].values[:12]
-
-            metrics = calculate_metrics(y_true, y_pred, df_dev[target_col].values)
-            results[horizon] = metrics
+        metrics = calculate_metrics(
+            np.asarray(y_true_all, dtype=float),
+            np.asarray(y_pred_all, dtype=float),
+            df_dev[target_col].to_numpy(dtype=float),
+        )
+        results[horizon] = FinalTestHorizonResults(
+            horizon=horizon,
+            metrics=metrics,
+            n_windows=n_windows,
+            n_observations_used=n_used,
+            n_observations_unused=n_test - n_used,
+        )
 
     return results

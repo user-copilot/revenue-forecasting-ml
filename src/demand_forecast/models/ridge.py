@@ -6,7 +6,8 @@ Implements Ridge regression for time series forecasting using scikit-learn Pipel
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import RidgeCV
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -14,18 +15,37 @@ from demand_forecast.config import config
 from demand_forecast.data.features import prepare_future_features
 
 
+def _validate_training_data(X: pd.DataFrame, y: pd.Series, min_rows: int) -> None:
+    """Validate numeric, finite, aligned training data before fitting."""
+    if X.empty or X.shape[1] == 0:
+        raise ValueError("X must contain at least one row and one feature")
+    if len(X) != len(y):
+        raise ValueError("X and y must contain the same number of rows")
+    if not X.columns.is_unique:
+        raise ValueError("Feature column names must be unique")
+    try:
+        features = X.to_numpy(dtype=float)
+        target = y.to_numpy(dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Training features and target must be numeric") from exc
+    if not np.isfinite(features).all() or not np.isfinite(target).all():
+        raise ValueError("Training features and target must contain only finite values")
+    if len(X) < min_rows:
+        raise ValueError(f"At least {min_rows} training rows are required")
+
+
 class RidgeForecaster:
     """
     Ridge Regression forecaster with built-in scaling and cross-validated alpha.
 
-    Uses RidgeCV with internal CV for alpha selection, wrapped in a Pipeline
-    with StandardScaler to ensure proper scaling within each validation fold.
+    Uses expanding TimeSeriesSplit CV to select alpha. Scaling is fitted
+    inside each CV training fold through the searched Pipeline.
     """
 
     def __init__(
         self,
         alphas: list[float] | None = None,
-        cv: int = 5,
+        cv: int = 3,
         random_state: int = 42,
     ):
         """
@@ -33,13 +53,18 @@ class RidgeForecaster:
 
         Args:
             alphas: List of alpha values to try. Defaults to config.
-            cv: Cross-validation folds for alpha selection.
+            cv: Number of expanding time-series validation splits.
             random_state: Random state for reproducibility.
         """
         if alphas is None:
             alphas = config.models.ridge_alphas
 
-        self.alphas = alphas
+        if isinstance(cv, bool) or not isinstance(cv, int) or cv < 2:
+            raise ValueError("cv must be an integer of at least 2")
+        if not alphas or any(not np.isfinite(alpha) or alpha <= 0 for alpha in alphas):
+            raise ValueError("alphas must contain positive finite values")
+
+        self.alphas = list(alphas)
         self.cv = cv
         self.random_state = random_state
         self.pipeline: Pipeline | None = None
@@ -47,19 +72,23 @@ class RidgeForecaster:
         self.feature_names: list[str] | None = None
 
     def _create_pipeline(self) -> Pipeline:
-        """Create the Ridge pipeline with StandardScaler."""
+        """Create a pipeline whose scaler is fitted separately in every CV fold."""
         return Pipeline(
             [
                 ("scaler", StandardScaler()),
-                (
-                    "ridge",
-                    RidgeCV(
-                        alphas=self.alphas,
-                        cv=self.cv,
-                        scoring="neg_mean_absolute_error",
-                    ),
-                ),
+                ("ridge", Ridge()),
             ]
+        )
+
+    def _create_search(self) -> GridSearchCV:
+        """Create leakage-safe expanding-window hyperparameter search."""
+        return GridSearchCV(
+            estimator=self._create_pipeline(),
+            param_grid={"ridge__alpha": self.alphas},
+            scoring="neg_mean_absolute_error",
+            cv=TimeSeriesSplit(n_splits=self.cv),
+            refit=True,
+            n_jobs=None,
         )
 
     def fit(self, X: pd.DataFrame, y: pd.Series) -> "RidgeForecaster":
@@ -73,9 +102,11 @@ class RidgeForecaster:
         Returns:
             Self for chaining.
         """
+        _validate_training_data(X, y, self.cv + 1)
+        candidate_search = self._create_search()
+        candidate_search.fit(X, y)
+        self.pipeline = candidate_search.best_estimator_
         self.feature_names = list(X.columns)
-        self.pipeline = self._create_pipeline()
-        self.pipeline.fit(X, y)
         self.is_fitted = True
         return self
 
@@ -92,23 +123,28 @@ class RidgeForecaster:
         if not self.is_fitted:
             raise ValueError("Model must be fitted before prediction")
 
+        pipeline = self._require_pipeline()
+        assert self.feature_names is not None
         # Ensure columns match training
-        if self.feature_names is not None:
-            X = X.reindex(columns=self.feature_names, fill_value=0)
+        X = X.reindex(columns=self.feature_names, fill_value=0)
+        return np.asarray(pipeline.predict(X), dtype=float)
 
-        return self.pipeline.predict(X)
+    def _require_pipeline(self) -> Pipeline:
+        """Return the fitted pipeline or raise a clear state error."""
+        if not self.is_fitted or self.pipeline is None:
+            raise ValueError("Model must be fitted before this operation")
+        return self.pipeline
 
     def get_best_alpha(self) -> float:
         """Get the best alpha selected by CV."""
-        if not self.is_fitted:
-            raise ValueError("Model must be fitted first")
-        return float(self.pipeline.named_steps["ridge"].alpha_)
+        pipeline = self._require_pipeline()
+        return float(pipeline.named_steps["ridge"].alpha)
 
     def get_coefficients(self) -> pd.Series:
         """Get model coefficients (on scaled features)."""
-        if not self.is_fitted:
-            raise ValueError("Model must be fitted first")
-        coef = self.pipeline.named_steps["ridge"].coef_
+        pipeline = self._require_pipeline()
+        assert self.feature_names is not None
+        coef = pipeline.named_steps["ridge"].coef_
         return pd.Series(coef, index=self.feature_names)
 
     def get_feature_importance(self) -> pd.Series:

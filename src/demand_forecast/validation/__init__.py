@@ -5,6 +5,7 @@ Exports walk-forward validation functionality.
 """
 
 from demand_forecast.validation.backtest import (
+    FinalTestHorizonResults,
     HorizonResults,
     ModelValidationResults,
     ValidationWindow,
@@ -14,6 +15,7 @@ from demand_forecast.validation.backtest import (
 )
 
 __all__ = [
+    "FinalTestHorizonResults",
     "ModelValidationResults",
     "HorizonResults",
     "ValidationWindow",

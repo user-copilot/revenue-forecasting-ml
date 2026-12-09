@@ -12,6 +12,23 @@ from demand_forecast.config import config
 from demand_forecast.data.features import prepare_future_features
 
 
+def _validate_training_data(X: pd.DataFrame, y: pd.Series) -> None:
+    """Validate numeric, finite, aligned training data before fitting."""
+    if X.empty or X.shape[1] == 0:
+        raise ValueError("X must contain at least one row and one feature")
+    if len(X) != len(y):
+        raise ValueError("X and y must contain the same number of rows")
+    if not X.columns.is_unique:
+        raise ValueError("Feature column names must be unique")
+    try:
+        features = X.to_numpy(dtype=float)
+        target = y.to_numpy(dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Training features and target must be numeric") from exc
+    if not np.isfinite(features).all() or not np.isfinite(target).all():
+        raise ValueError("Training features and target must contain only finite values")
+
+
 class GBForecaster:
     """
     Gradient Boosting Regressor for time series forecasting.
@@ -55,9 +72,11 @@ class GBForecaster:
         Returns:
             Self for chaining.
         """
+        _validate_training_data(X, y)
+        candidate = GradientBoostingRegressor(**self.params)
+        candidate.fit(X, y)
+        self.model = candidate
         self.feature_names = list(X.columns)
-        self.model = GradientBoostingRegressor(**self.params)
-        self.model.fit(X, y)
         self.is_fitted = True
         return self
 
@@ -74,17 +93,23 @@ class GBForecaster:
         if not self.is_fitted:
             raise ValueError("Model must be fitted before prediction")
 
+        model = self._require_model()
+        assert self.feature_names is not None
         # Ensure columns match training
-        if self.feature_names is not None:
-            X = X.reindex(columns=self.feature_names, fill_value=0)
+        X = X.reindex(columns=self.feature_names, fill_value=0)
+        return np.asarray(model.predict(X), dtype=float)
 
-        return self.model.predict(X)
+    def _require_model(self) -> GradientBoostingRegressor:
+        """Return the fitted model or raise a clear state error."""
+        if not self.is_fitted or self.model is None:
+            raise ValueError("Model must be fitted before this operation")
+        return self.model
 
     def get_feature_importance(self) -> pd.Series:
         """Get feature importance from the fitted model."""
-        if not self.is_fitted:
-            raise ValueError("Model must be fitted first")
-        importance = self.model.feature_importances_
+        model = self._require_model()
+        assert self.feature_names is not None
+        importance = model.feature_importances_
         return pd.Series(importance, index=self.feature_names).sort_values(ascending=False)
 
     def get_params(self) -> dict:

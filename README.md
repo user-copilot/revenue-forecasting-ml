@@ -21,8 +21,9 @@ A complete, reproducible machine learning portfolio project demonstrating end-to
 11. [Development Commands](#development-commands)
 12. [Key Technical Decisions](#key-technical-decisions)
 13. [Methodological Transparency](#methodological-transparency)
-14. [Attribution](#attribution)
-15. [License](#license)
+14. [Technical Documentation](#technical-documentation)
+15. [Attribution](#attribution)
+16. [License](#license)
 
 ---
 
@@ -34,8 +35,8 @@ This project builds a demand forecasting pipeline for a **synthetic** $20M manuf
 - **Data preprocessing** handling duplicates, missing values, and outliers
 - **Exploratory Data Analysis** with comprehensive visualizations
 - **Feature engineering** including YoY changes, marketing budget, promotion calendar, and working days
-- **Gradient Boosting Regressor** as the primary model (300 estimators, max_depth=4, learning_rate=0.05)
-- **Time-series validation** using expanding window backtesting (not rolling-origin)
+- **Horizon-specific model selection**: candidates are ranked independently by Validation MAE at 1, 3, and 12 months; the 12-month winner drives the coherent 14-month annual-planning forecast
+- **Time-series validation** using expanding-window walk-forward backtesting with non-overlapping forecast blocks (`step = horizon`)
 - **14-month recursive forecasting** (November 2026 – December 2027)
 - **Macro-adjusted scenario analysis** with 3 factors × 2 outputs, quarterly tuple keys, monthly overrides with precedence, ±20% cap
 - **Conformal prediction**: declared in configuration (`ForecastConfig.conformal_alpha=0.1`) but **NOT implemented** in `forecasting/predict.py`
@@ -51,8 +52,8 @@ This project builds a demand forecasting pipeline for a **synthetic** $20M manuf
 | GB model: max_depth | 4 |
 | GB model: learning_rate | 0.05 |
 | GB model: subsample | 0.8 |
-| Test suite | 337 tests, all passing (latest full run) |
-| Code coverage | 83% overall (scenarios: 93–100%) |
+| Test suite | 426 tests, all passing (latest full run, 2026-12-08) |
+| Code coverage | 92% overall (scenarios: 93–100%) |
 
 ---
 
@@ -110,30 +111,24 @@ A separate "dirty" dataset can be generated with controlled issues (seed = 43, d
 
 ## Model Architecture
 
-### Primary Model: Gradient Boosting Regressor
+### Horizon-Specific Model Selection
 
-```python
-GradientBoostingRegressor(
-    n_estimators=300,
-    learning_rate=0.05,
-    max_depth=4,
-    min_samples_split=5,
-    min_samples_leaf=3,
-    subsample=0.8,
-    random_state=42
-)
-```
-
-- **No `n_jobs`**: `GradientBoostingRegressor` does not support parallel training
-- **No `colsample_bytree`**: not a parameter of sklearn's GBR
-- Trained on 94 historical months with 34 engineered features
-- Recursive multi-step forecasting for 14-month horizon
-
-### Baseline Models (Legacy, for Comparison)
+The project compares four candidates independently for each forecast horizon:
 
 - `NaiveForecaster` — last observed value
 - `SeasonalNaiveForecaster` — same month previous year
-- `RidgeForecaster` — Ridge regression with cross-validated alpha
+- `RidgeForecaster` — Ridge regression with time-series cross-validation
+- `GBForecaster` — Gradient Boosting Regressor (300 estimators, max_depth=4, learning_rate=0.05)
+
+**Selection rule:** choose the candidate with the lowest Validation MAE for the matching horizon. Final Test is never used for selection.
+
+- 1-month model → standalone operational forecast
+- 3-month model → standalone quarterly forecast
+- 12-month model → primary annual-planning model and the single coherent 14-month recursive forecast path
+- The 1m and 3m forecasts are separate products; they are not stitched into the annual path.
+- Validation uses non-overlapping windows (`step = horizon`). The number of 12-month windows is small, so the annual winner must be reported with its window count and interpreted cautiously.
+
+Phase 5 is now integrated with the same horizon-specific selection protocol. The notebook reproduces the current Phase 4 configuration (82 Development months, 48-month initial training window, non-overlapping 1m/3m/12m validation windows), then refits the 12m Validation MAE winner on all 94 historical months for its coherent 14-month scenario path. In the current run, Gradient Boosting wins 1m (34 windows) and 3m (11 windows), while Naive wins 12m (2 windows); the small 12m window count means confidence remains limited.
 
 ### Feature Engineering (34 Features)
 
@@ -153,13 +148,16 @@ GradientBoostingRegressor(
 
 | Feature | Implementation |
 |---------|----------------|
-| **Recursive forecasting** | Independent history copy per scenario (no leakage) |
-| **GB Reference** | Separate recursive run with `adjustment_fn=None` |
-| **Base scenario = GB Reference** | Verified: max difference < 1e-10 (actual: 0.00e+00) |
+| **Recursive forecasting** | One shared unadjusted Model Reference path, calculated once for all scenarios |
+| **Selected-Model Reference** | Single recursive run of the 12m-selected model with no scenario adjustments |
+| **Base scenario = Selected-Model Reference** | Verified: max difference < 1e-10 (actual: 0.00e+00) |
+| **Model-aware recursion** | One-step predict_recursive() calls advance only the unadjusted reference history; scenario adjustments never feed into later model predictions |
 | **Quarterly keys** | Tuple `(year, quarter)` — enables Q4 2026 ≠ Q4 2027 independence |
 | **Monthly overrides** | `YYYY-MM` keys take precedence over quarterly scores |
 | **Impact matrix** | 3 factors × 2 outputs (Market Demand, Marketing Effectiveness) |
 | **Cap enforcement** | ±20% on total adjustment per month |
+
+**Independent Adjustment semantics:** For scenario `s` and month `t`, `Forecast[s,t] = ModelReference[t] × (1 + Adjustment[s,t])`. The model history advances with the unadjusted reference prediction; adjusted scenario revenue is output-only and is never fed into the next month. Scenario effects therefore do not compound over time.
 
 ### Macro Factors (3) → Outputs (2)
 
@@ -200,14 +198,14 @@ The `04_forecasting_scenarios.ipynb` notebook produces six business-ready output
 
 | # | Output | Format | Description |
 |---|--------|--------|-------------|
-| **1** | **Monthly Forecast Table** | `pd.DataFrame` 14×4 | Index="YYYY-MM", columns=[GB Reference, Optimistic, Base, Pessimistic] |
+| **1** | **Monthly Forecast Table** | `pd.DataFrame` 14×4 | Index="YYYY-MM", columns=[Selected-Model Reference, Optimistic, Base, Pessimistic] |
 | **2** | **Quarterly & Annual Comparisons** | Two `pd.DataFrame`s | Quarterly: 5 rows (Q4 2026 partial + Q1–Q4 2027)<br>Annual: 2 rows (2026 Nov–Dec, 2027 full) |
 | **3** | **Historical + Forecast Chart** | Matplotlib Figure | Actual `total_revenue` (94 historical months) + 4 scenario lines (14 forecast months) |
-| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 4 lines over 14-month horizon only (GB Ref, Opt, Base, Pes) |
+| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 4 lines over 14-month horizon only (Selected-Model Ref, Opt, Base, Pes) |
 | **5** | **Factor Contribution Tables** | `dict[str, pd.DataFrame]` | Per-scenario monthly decomposition: demand, marketing, interaction, promo budget, promo intensity, macro market demand, macro marketing effectiveness |
 | **6** | **Dynamic Business Interpretation** | Markdown | Auto-generated text: key drivers, cap bindings, scenario deltas, Q4 2026 vs 2027 independence note |
 
-All tables use `display(df)` for rich Jupyter rendering. Verification cell asserts Base/GB equivalence `< 1e-10`.
+All tables use `display(df)` for rich Jupyter rendering. Verification cell asserts Base/selected-model equivalence `< 1e-10`.
 
 ---
 
@@ -215,34 +213,26 @@ All tables use `display(df)` for rich Jupyter rendering. Verification cell asser
 
 ### Test Suite
 
-- **337 tests collected and passing** in the latest full test run (exit code 0)
-- Counts below are the current pytest collection counts by test file.
+- **426 tests collected and passing** in the latest full test run (exit code 0; 2026-12-08)
+- Coverage: **92% overall**. The suite covers walk-forward validation, baselines, feature engineering, data generation, EDA, forecasting, model implementations, and scenario logic.
 
-| Test File | Tests | Module Covered |
-|-----------|-------|----------------|
-| `test_data_generation.py` | 82 | `data/generate.py` |
-| `test_eda.py` | 38 | `eda/*` |
-| `test_forecasting_predict.py` | 10 | `data/features.py`, `forecasting/predict.py`, GB/Ridge recursive methods |
-| `test_scenarios_config.py` | 99 | `scenarios/config.py` |
-| `test_scenarios_factors.py` | 34 | `scenarios/factors.py` |
-| `test_scenarios_adjustments.py` | 44 | `scenarios/adjustments.py` |
-| `test_scenarios_forecast.py` | 30 | `scenarios/forecast.py` |
 
 ### Key Invariants Verified
 
 | Invariant | Test | Status |
 |-----------|------|--------|
-| Base scenario = GB Reference (< 1e-10) | `TestBaseEquivalenceToGB` | ✅ 0.00e+00 |
+| Base scenario = Selected-Model Reference (< 1e-10) | `TestBaseEquivalenceToModelReference` | ✅ 0.00e+00 |
 | Q4 2026 and Q4 2027 independent | `TestQ4YearQuarterIndependence` | ✅ |
 | Cap enforcement ±20% | `TestMonthByMonthAdjustmentApplication` | ✅ |
-| Independent recursive histories | `TestIndependentRecursiveHistories` | ✅ |
+| Shared unadjusted model-reference path | `test_all_scenarios_reuse_one_model_reference_path` | ✅ |
+| Independent monthly scenario adjustments | `TestScenarioOutputIndependence` | ✅ |
 | Monthly override precedence | `TestCalculateMacroImpact` | ✅ |
 | Promo decomposition exact | `TestCalculatePromoEffect` | ✅ |
 | -100% budget deviation allowed | `TestMinus100PercentBudget` | ✅ |
 
 ### Validation Methodology
 
-- **Expanding window backtesting** (not rolling-origin)
+- **Expanding-window walk-forward validation** with non-overlapping forecast blocks (`step = horizon`)
 - Metrics: MAE, RMSE, WAPE, MASE
 - Conformal prediction: **declared in config, NOT implemented**
 
@@ -266,51 +256,58 @@ All tables use `display(df)` for rich Jupyter rendering. Verification cell asser
 ## Project Structure
 
 ```
-demand_forecasting_ml/
+demand-forecasting-ml/
 ├── data/
 │   ├── raw/                 # Generated synthetic data (gitignored)
 │   └── processed/           # Cleaned features (gitignored)
 ├── notebooks/
 │   ├── 01_eda.ipynb                    # Exploratory Data Analysis
 │   ├── 02_modeling.ipynb               # Model training and comparison
-│   ├── 03_backtesting.ipynb            # Expanding window validation (no separate file; implemented in `02_modeling.ipynb` & `src/demand_forecast/validation/backtest.py`)
 │   ├── 04_forecasting_scenarios.ipynb  # Phase 5.4 — 6 business outputs (MAIN)
 │   └── 04_forecasting_scenarios_executed.ipynb  # Pre-executed with outputs
 ├── src/
 │   └── demand_forecast/
 │       ├── __init__.py
-│       ├── config.py                 # 486 lines: all dataclass configs
+│       ├── config.py                 # Dataclass configurations
 │       ├── data/
 │       │   ├── __init__.py
-│       │   ├── generate.py           # 647 lines: synthetic data (Phase 2)
-│       │   └── features.py           # 318 lines: feature engineering
+│       │   ├── generate.py           # Synthetic data generation (Phase 2)
+│       │   └── features.py           # Feature engineering
 │       ├── eda/                      # 7 modules (Phase 3)
 │       ├── models/
 │       │   ├── __init__.py
-│       │   ├── baselines.py          # Naive, SeasonalNaive (legacy)
-│       │   ├── ridge.py              # RidgeForecaster (legacy)
-│       │   └── gb.py                 # 147 lines: GBForecaster (primary)
+│       │   ├── baselines.py          # Naive, SeasonalNaive candidate models
+│       │   ├── ridge.py              # RidgeForecaster candidate model
+│       │   └── gb.py                 # GBForecaster candidate model
 │       ├── validation/
 │       │   ├── __init__.py
-│       │   └── backtest.py           # 437 lines: expanding window (legacy)
+│       │   └── backtest.py           # Expanding-window walk-forward validation
 │       ├── forecasting/
 │       │   ├── __init__.py
-│       │   └── predict.py            # 245 lines: final forecast (conformal declared, not implemented)
+│       │   └── predict.py            # Final forecast (conformal declared, not implemented)
 │       └── scenarios/                # Phase 5 — портфоліо-демо (production-oriented практики, не розгорнута система)
 │           ├── __init__.py
-│           ├── config.py             # 486 lines: ScenarioConfig, MacroConfig, etc.
-│           ├── factors.py            # 169 lines: macro factor calculations
-│           ├── adjustments.py        # 337 lines: demand/marketing/promo effects
-│           └── forecast.py           # 423 lines: recursive forecasting
-├── tests/                            # 337 tests total
+│           ├── config.py             # ScenarioConfig, MacroConfig, etc.
+│           ├── factors.py            # Macro factor calculations
+│           ├── adjustments.py        # Demand/marketing/promo effects
+│           └── forecast.py           # Recursive forecasting
+├── tests/                            # Test suite
+│   ├── test_backtest.py
+│   ├── test_baselines.py
 │   ├── test_data_generation.py
 │   ├── test_eda.py
+│   ├── test_features.py
 │   ├── test_forecasting_predict.py
+│   ├── test_models.py
+│   ├── test_scenarios_adjustments.py
 │   ├── test_scenarios_config.py
 │   ├── test_scenarios_factors.py
-│   ├── test_scenarios_adjustments.py
 │   └── test_scenarios_forecast.py
 ├── reports/figures/                  # Generated plots (gitignored)
+├── docs/technical/                   # Audits, design plans, implementation history
+│   ├── README.md                     # Documentation index
+│   ├── audits/                       # Historical audits and action plan
+│   └── plans/                        # Phase 5.4 design plans
 ├── .github/workflows/ci.yml          # Lint + test + typecheck
 ├── pyproject.toml                    # Project config, dependencies, tooling
 ├── uv.lock                           # Locked dependencies
@@ -334,8 +331,8 @@ demand_forecasting_ml/
 
 ```bash
 # Clone and enter the project
-git clone <repository-url>
-cd demand_forecasting_ml
+git clone https://github.com/user-copilot/demand-forecasting-ml.git
+cd demand-forecasting-ml
 
 # Create virtual environment and install dependencies
 uv sync --all-extras
@@ -384,14 +381,12 @@ uv run pytest
 # Run tests with coverage
 uv run pytest --cov=src/demand_forecast
 
-# Run linting
-uv run ruff check .
-uv run ruff format .
+# Run lint and formatting checks (same scope as CI)
+uv run ruff check src/ tests/
+uv run ruff format --check src/ tests/
 
-# Run type checking (Phase 5 clean; legacy has known issues)
-uv run mypy src/demand_forecast/scenarios
-uv run mypy src/demand_forecast/data/generate.py
-uv run mypy src/demand_forecast/models/gb.py
+# Run type checking (all 27 source files)
+uv run mypy src/demand_forecast
 
 # Run specific test modules
 uv run pytest tests/test_forecasting_predict.py -v
@@ -408,12 +403,12 @@ uv run pytest tests/test_data_generation.py -v
 | Python | 3.13.7 | Modern, pinned for reproducibility |
 | Package manager | uv | Fast, reliable locking via `uv.lock` |
 | ML library | scikit-learn (built-in GBR) | No external ML deps; transparent, auditable |
-| Primary model | GradientBoostingRegressor | Strong baseline for tabular time-series |
+| Model selection | Horizon-specific Validation MAE | Each forecast horizon selects its own winner; 12m is the annual-planning priority |
 | GB hyperparameters | 300 / 4 / 0.05 / 0.8 | Balanced bias-variance; verified on synthetic data |
 | Validation | Expanding window | Appropriate for single-series forecasting |
 | Uncertainty quantification | Conformal prediction (config only) | Declared in `ForecastConfig`; NOT implemented |
 | Configuration | Python dataclasses (frozen) | Type-safe, IDE-friendly, validated in `__post_init__` |
-| Scenario architecture | Independent recursive histories | Prevents leakage; enables per-scenario counterfactuals |
+| Scenario architecture | One shared recursive reference + independent monthly adjustments | Prevents scenario effects from compounding across months |
 | Quarterly keys | Tuple `(year, quarter)` | Enables Q4 2026 ≠ Q4 2027 independence |
 | Monthly override precedence | Explicit in `MacroConfig.get_factor_score()` | Business requirement: monthly precision over quarterly |
 | Cap on adjustments | ±20% per month | Prevents runaway scenario divergence |
@@ -427,7 +422,7 @@ uv run pytest tests/test_data_generation.py -v
 - A **portfolio demonstration** of production-oriented ML engineering practices
 - A **synthetic end-to-end pipeline** with known ground truth for validation
 - A **scenario analysis tool** for business decision support (what-if exploration)
-- **Tested, type-checked, and linted** (Phase 5 scenario modules: 0 mypy/ruff errors; coverage: config.py 57%, adjustments.py 86%, factors.py 95%, forecast.py 100%)
+- **Tested, type-checked, and linted** (426 tests passing; 92% overall coverage; Ruff and mypy checks pass)
 
 ### What This Project is NOT
 
@@ -449,6 +444,12 @@ uv run pytest tests/test_data_generation.py -v
 
 ---
 
+## Technical Documentation
+
+The project includes a structured [technical documentation archive](docs/technical/README.md) with historical audits, Phase 5.4 design plans, and a chronological record of implementation decisions and verification. Historical reports are clearly marked and should not be read as the current project status.
+
+---
+
 ## Attribution
 
 | Role | Agent |
@@ -464,8 +465,7 @@ No fictional author names are used.
 
 ## License
 
-License metadata: MIT (`pyproject.toml`).
-No separate `LICENSE` file is included.
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
 
 ---
 
@@ -494,8 +494,9 @@ No separate `LICENSE` file is included.
 11. [Команди розробки](#команди-розробки)
 12. [Ключові технічні рішення](#ключові-технічні-рішення)
 13. [Методологічна прозорість](#методологічна-прозорість)
-14. [Авторство](#авторство)
-15. [Ліцензія](#ліцензія-1)
+14. [Технічна документація](#технічна-документація)
+15. [Авторство](#авторство)
+16. [Ліцензія](#ліцензія-1)
 
 ---
 
@@ -507,8 +508,8 @@ No separate `LICENSE` file is included.
 - **Попередня обробка даних** з обробкою дублікатів, пропущених значень та викидів
 - **Розвідковий аналіз даних (EDA)** з комплексними візуалізаціями
 - **Фीचер-інженерінг** включаючи YoY зміни, маркетинговий бюджет, промо-календар та робочі дні
-- **Gradient Boosting Regressor** як основна модель (300 естіматорів, max_depth=4, learning_rate=0.05)
-- **Валідація часових рядів** за розширюваним вікном (expanding window, не rolling-origin)
+- **Вибір моделі окремо для кожного горизонту**: кандидати порівнюються за Validation MAE на 1, 3 та 12 місяців; переможець 12-місячного горизонту формує єдиний 14-місячний прогноз для річного планування
+- **Валідація часових рядів** методом walk-forward з розширюваним навчальним вікном та неперекривними блоками прогнозу (`step = horizon`)
 - **14-місячне рекурсивне прогнозування** (листопад 2026 – грудень 2027)
 - **Макро-скоррегований сценарний аналіз** з 3 факторами × 2 виходами, quarterly tuple keys, місячними оверрайдами з пріоритетом, ±20% cap
 - **Conformal prediction**: оголошений у конфігурації (`ForecastConfig.conformal_alpha=0.1`) але **НЕ реалізований** у `forecasting/predict.py`
@@ -524,8 +525,8 @@ No separate `LICENSE` file is included.
 | GB модель: max_depth | 4 |
 | GB модель: learning_rate | 0.05 |
 | GB модель: subsample | 0.8 |
-| Тестовий набір | 337 тестів, всі проходять (останній повний запуск) |
-| Покриття коду | 83% загалом (scenarios: 93–100%) |
+| Тестовий набір | 426 тестів, усі пройдені (повний запуск 2026-12-08) |
+| Покриття коду | 92% загалом (scenarios: 93–100%) |
 
 ---
 
@@ -583,30 +584,24 @@ total_revenue = trend + seasonal + promo_effect + marketing_effect + working_day
 
 ## Архітектура моделі
 
-### Основна модель: Gradient Boosting Regressor
+### Вибір моделі окремо для кожного горизонту
 
-```python
-GradientBoostingRegressor(
-    n_estimators=300,
-    learning_rate=0.05,
-    max_depth=4,
-    min_samples_split=5,
-    min_samples_leaf=3,
-    subsample=0.8,
-    random_state=42
-)
-```
-
-- **Немає `n_jobs`**: `GradientBoostingRegressor` не підтримує паралельне навчання
-- **Немає `colsample_bytree`**: не є параметром sklearn GBR
-- Навчена на 94 історичних місяцях з 34 инженерованими фічями
-- Рекурсивне багатофазове прогнозування на 14-місяцій горизонті
-
-### Базові моделі (Legacy, для порівняння)
+Проєкт незалежно порівнює чотири моделі-кандидати для кожного прогнозного горизонту:
 
 - `NaiveForecaster` — останнє спостережене значення
 - `SeasonalNaiveForecaster` — той самий місяць минулого року
-- `RidgeForecaster` — Ridge регресія з cross-validated alpha
+- `RidgeForecaster` — Ridge-регресія з часовою крос-валідацією
+- `GBForecaster` — Gradient Boosting Regressor (300 естіматорів, max_depth=4, learning_rate=0.05)
+
+**Правило вибору:** перемагає модель із найменшою Validation MAE для відповідного горизонту. Final Test ніколи не використовується для вибору.
+
+- Модель 1m → окремий оперативний прогноз
+- Модель 3m → окремий квартальний прогноз
+- Модель 12m → основна модель річного планування та єдина узгоджена рекурсивна траєкторія на 14 місяців
+- Прогнози 1m і 3m є окремими продуктами; вони не склеюються з річною траєкторією.
+- Валідація використовує неперекривні вікна (`step = horizon`). Кількість 12-місячних вікон невелика, тому переможця річного горизонту потрібно показувати разом із кількістю вікон і трактувати обережно.
+
+Phase 5 тепер інтегровано з тією самою методологією вибору моделі за горизонтами. Ноутбук повторює поточну конфігурацію Phase 4 (82 місяці Development, початкове навчальне вікно 48 місяців, неперекривні вікна валідації 1m/3m/12m), а потім перенавчає переможця Validation MAE на 12m на всіх 94 історичних місяцях для єдиної 14-місячної сценарної траєкторії. У поточному запуску Gradient Boosting перемагає на 1m (34 вікна) і 3m (11 вікон), а Naive — на 12m (2 вікна); мала кількість 12m-вікон означає обмежену надійність оцінки.
 
 ### Фічер-інженерінг (34 ознаки)
 
@@ -626,13 +621,16 @@ GradientBoostingRegressor(
 
 | Риса | Реалізація |
 |------|------------|
-| **Рекурсивне прогнозування** | Незалежна копія історії на сценарій (без витоків) |
-| **GB Reference** | Окремий рекурсивний прогон з `adjustment_fn=None` |
-| **Base scene = GB Reference** | Перевірено: max різниця < 1e-10 (фактично: 0.00e+00) |
+| **Рекурсивне прогнозування** | Одна спільна нескоригована траєкторія Model Reference для всіх сценаріїв |
+| **Selected-Model Reference** | Один рекурсивний прогін 12m-переможця без сценарних коригувань |
+| **Base scene = Selected-Model Reference** | Перевірено: max різниця < 1e-10 (фактично: 0.00e+00) |
+| **Model-aware recursion** | Однокрокові виклики predict_recursive() оновлюють лише нескориговану історію Reference; сценарні коригування не впливають на наступні прогнози моделі |
 | **Quarterly ключі** | Tuple `(year, quarter)` — дозволяє Q4 2026 ≠ Q4 2027 незалежність |
 | **Місячні оверрайди** | Ключі `YYYY-MM` мають пріоритет над quarterly scores |
 | **Імпакт-матриця** | 3 фактори × 2 виходи (Market Demand, Marketing Effectiveness) |
 | **Cap enforcement** | ±20% на загальну коректировку на місяць |
+
+**Семантика Independent Adjustment:** Для сценарію `s` та місяця `t`: `Forecast[s,t] = ModelReference[t] × (1 + Adjustment[s,t])`. Історія моделі оновлюється нескоригованим прогнозом Reference; скоригована сценарна виручка є лише виходом і не потрапляє в історію наступного місяця. Тому сценарний ефект не накопичується з часом.
 
 ### Макро-фактори (3) → Виходи (2)
 
@@ -673,14 +671,14 @@ GradientBoostingRegressor(
 
 | # | Вивід | Формат | Опис |
 |---|-------|--------|------|
-| **1** | **Monthly Forecast Table** | `pd.DataFrame` 14×4 | Index="YYYY-MM", columns=[GB Reference, Optimistic, Base, Pessimistic] |
+| **1** | **Monthly Forecast Table** | `pd.DataFrame` 14×4 | Index="YYYY-MM", columns=[Selected-Model Reference, Optimistic, Base, Pessimistic] |
 | **2** | **Quarterly & Annual Comparisons** | Два `pd.DataFrame` | Quarterly: 5 рядків (Q4 2026 partial + Q1–Q4 2027)<br>Annual: 2 рядки (2026 лис-груд, 2027 повний) |
 | **3** | **Historical + Forecast Chart** | Matplotlib Figure | Actual `total_revenue` (94 історичних місяці) + 4 сценарні лінії (14 прогнозних місяців) |
-| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 4 лінії на 14-місячній горизонті (GB Ref, Opt, Base, Pes) |
+| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 4 лінії на 14-місячному горизонті (Selected-Model Ref, Opt, Base, Pes) |
 | **5** | **Factor Contribution Tables** | `dict[str, pd.DataFrame]` | Розбивка по сценарах/місяцях: demand, marketing, interaction, promo budget, promo intensity, macro market demand, macro marketing effectiveness |
 | **6** | **Dynamic Business Interpretation** | Markdown | Автогенерований текст: ключові драйвери, спрацювання капів, дельти сценаріїв, нотатка про незалежність Q4 2026 vs 2027 |
 
-Усі таблиці використовують `display(df)` для багатого Jupyter-рендерингу. Верифікаційна клітинка перевіряє Base/GB equivalence `< 1e-10`.
+Усі таблиці використовують `display(df)` для багатого Jupyter-рендерингу. Верифікаційна клітинка перевіряє Base/selected-model equivalence `< 1e-10`.
 
 ---
 
@@ -688,34 +686,27 @@ GradientBoostingRegressor(
 
 ### Тестовий набір
 
-- **337 тестів зібрано та успішно пройдено** в останньому повному запуску (exit code 0)
+- **426 тестів зібрано та успішно пройдено** в останньому повному запуску (exit code 0; 2026-12-08)
+- Покриття коду: **92% загалом**. Тестовий набір охоплює walk-forward валідацію, baseline-моделі, фічер-інженерінг, генерацію даних, EDA, прогнозування, моделі та сценарну логіку.
 - Нижче наведено актуальну кількість тестів за результатами збору pytest для кожного файлу.
 
-| Файл тестів | Тестів | Покриваний модуль |
-|-------------|--------|-------------------|
-| `test_data_generation.py` | 82 | `data/generate.py` |
-| `test_eda.py` | 38 | `eda/*` |
-| `test_forecasting_predict.py` | 10 | `data/features.py`, `forecasting/predict.py`, рекурсивні методи GB/Ridge |
-| `test_scenarios_config.py` | 99 | `scenarios/config.py` |
-| `test_scenarios_factors.py` | 34 | `scenarios/factors.py` |
-| `test_scenarios_adjustments.py` | 44 | `scenarios/adjustments.py` |
-| `test_scenarios_forecast.py` | 30 | `scenarios/forecast.py` |
 
 ### Ключові інваріанти, перевірені тестами
 
 | Інваріант | Тест | Статус |
 |-----------|------|--------|
-| Base scene = GB Reference (< 1e-10) | `TestBaseEquivalenceToGB` | ✅ 0.00e+00 |
+| Base scene = Selected-Model Reference (< 1e-10) | `TestBaseEquivalenceToModelReference` | ✅ 0.00e+00 |
 | Q4 2026 і Q4 2027 незалежні | `TestQ4YearQuarterIndependence` | ✅ |
 | Cap enforcement ±20% | `TestMonthByMonthAdjustmentApplication` | ✅ |
-| Незалежні рекурсивні історії | `TestIndependentRecursiveHistories` | ✅ |
+| Спільна нескоригована траєкторія Model Reference | `test_all_scenarios_reuse_one_model_reference_path` | ✅ |
+| Незалежні місячні сценарні коригування | `TestScenarioOutputIndependence` | ✅ |
 | Пріоритет місячних оверрайдів | `TestCalculateMacroImpact` | ✅ |
 | Точна промо-декомпозиція | `TestCalculatePromoEffect` | ✅ |
 | -100% budget deviation allowed | `TestMinus100PercentBudget` | ✅ |
 
 ### Методологія валідації
 
-- **Expanding window backtesting** (не rolling-origin)
+- **Expanding-window walk-forward validation** з неперекривними блоками прогнозу (`step = horizon`)
 - Метрики: MAE, RMSE, WAPE, MASE
 - Conformal prediction: **оголошений у конфігурації, НЕ реалізований у коді**
 
@@ -739,51 +730,58 @@ GradientBoostingRegressor(
 ## Структура проєкту
 
 ```
-demand_forecasting_ml/
+demand-forecasting-ml/
 ├── data/
 │   ├── raw/                 # Згенеровані синтетичні дані (gitignored)
 │   └── processed/           # Очищені фічі (gitignored)
 ├── notebooks/
 │   ├── 01_eda.ipynb                    # Exploratory Data Analysis
 │   ├── 02_modeling.ipynb               # Model training and comparison
-│   ├── 03_backtesting.ipynb            # Перевірка з розширюваним навчальним вікном реалізована в `02_modeling.ipynb` та `src/demand_forecast/validation/backtest.py`
 │   ├── 04_forecasting_scenarios.ipynb  # Phase 5.4 — 6 бізнес-виводів (ГОЛОВНИЙ)
 │   └── 04_forecasting_scenarios_executed.ipynb  # Предвиконаний з виводами
 ├── src/
 │   └── demand_forecast/
 │       ├── __init__.py
-│       ├── config.py                 # 486 рядків: всі dataclass конфіги
+│       ├── config.py                 # Dataclass конфігурації
 │       ├── data/
 │       │   ├── __init__.py
-│       │   ├── generate.py           # 647 рядків: синтетичні дані (Phase 2)
-│       │   └── features.py           # 318 рядків: фічер-інженерінг
+│       │   ├── generate.py           # Генерація синтетичних даних (Phase 2)
+│       │   └── features.py           # Фічер-інженерінг
 │       ├── eda/                      # 7 модулів (Phase 3)
 │       ├── models/
 │       │   ├── __init__.py
-│       │   ├── baselines.py          # Naive, SeasonalNaive (legacy)
-│       │   ├── ridge.py              # RidgeForecaster (legacy)
-│       │   └── gb.py                 # 147 рядків: GBForecaster (primary)
+│       │   ├── baselines.py          # Naive, SeasonalNaive candidate models
+│       │   ├── ridge.py              # RidgeForecaster candidate model
+│       │   └── gb.py                 # GBForecaster candidate model
 │       ├── validation/
 │       │   ├── __init__.py
-│       │   └── backtest.py           # 437 рядків: expanding window (legacy)
+│       │   └── backtest.py           # Walk-forward валідація з розширюваним вікном
 │       ├── forecasting/
 │       │   ├── __init__.py
-│       │   └── predict.py            # 245 рядків: final forecast (conformal declared, not implemented)
+│       │   └── predict.py            # Final forecast (conformal declared, not implemented)
 │       └── scenarios/                # Phase 5 — портфоліо-демо (production-oriented практики, не розгорнута система)
 │           ├── __init__.py
-│           ├── config.py             # 486 рядків: ScenarioConfig, MacroConfig, etc.
-│           ├── factors.py            # 169 рядків: розрахунки макро-факторів
-│           ├── adjustments.py        # 337 рядків: demand/marketing/promo ефекти
-│           └── forecast.py           # 423 рядки: рекурсивне прогнозування
-├── tests/                            # 337 тестів усього
+│           ├── config.py             # ScenarioConfig, MacroConfig, etc.
+│           ├── factors.py            # Розрахунки макро-факторів
+│           ├── adjustments.py        # Demand/marketing/promo ефекти
+│           └── forecast.py           # Рекурсивне прогнозування
+├── tests/                            # Тестовий набір
+│   ├── test_backtest.py
+│   ├── test_baselines.py
 │   ├── test_data_generation.py
 │   ├── test_eda.py
+│   ├── test_features.py
 │   ├── test_forecasting_predict.py
+│   ├── test_models.py
+│   ├── test_scenarios_adjustments.py
 │   ├── test_scenarios_config.py
 │   ├── test_scenarios_factors.py
-│   ├── test_scenarios_adjustments.py
 │   └── test_scenarios_forecast.py
 ├── reports/figures/                  # Згенеровані графіки (gitignored)
+├── docs/technical/                   # Аудити, плани та історія реалізації
+│   ├── README.md                     # Навігація документацією
+│   ├── audits/                       # Історичні аудити й план дій
+│   └── plans/                        # Плани Phase 5.4
 ├── .github/workflows/ci.yml          # Lint + test + typecheck
 ├── pyproject.toml                    # Project config, dependencies, tooling
 ├── uv.lock                           # Locked dependencies
@@ -792,7 +790,7 @@ demand_forecasting_ml/
 └── README.md                         # Цей файл
 ```
 
-> **Примітка**: `run_pipeline.py` — **лише скелетон з TODO коментарями** — не робочий CLI entry point. Expanding window валідація реалізована у `02_modeling.ipynb` та `src/demand_forecast/validation/backtest.py`; окремого файлу `03_backtesting.ipynb` не існує.
+> **Примітка**: `run_pipeline.py` — лише скелетон із TODO-коментарями, а не робоча CLI-точка входу. Walk-forward валідацію реалізовано в `02_modeling.ipynb` та `src/demand_forecast/validation/backtest.py`; окремого ноутбука `03_backtesting.ipynb` немає.
 
 ---
 
@@ -807,8 +805,8 @@ demand_forecasting_ml/
 
 ```bash
 # Клонування та вхід у проєкт
-git clone <repository-url>
-cd demand_forecasting_ml
+git clone https://github.com/user-copilot/demand-forecasting-ml.git
+cd demand-forecasting-ml
 
 # Створення venv та встановлення залежностей
 uv sync --all-extras
@@ -857,14 +855,12 @@ uv run pytest
 # Тести з покриттям
 uv run pytest --cov=src/demand_forecast
 
-# Лінтинг
-uv run ruff check .
-uv run ruff format .
+# Перевірка lint і форматування (як у CI)
+uv run ruff check src/ tests/
+uv run ruff format --check src/ tests/
 
-# Type checking (Phase 5 чисті; legacy мають відомі проблеми)
-uv run mypy src/demand_forecast/scenarios
-uv run mypy src/demand_forecast/data/generate.py
-uv run mypy src/demand_forecast/models/gb.py
+# Перевірка типів (усі 27 файлів вихідного коду)
+uv run mypy src/demand_forecast
 
 # Запуск конкретних тестових модулів
 uv run pytest tests/test_forecasting_predict.py -v
@@ -881,12 +877,12 @@ uv run pytest tests/test_data_generation.py -v
 | Python | 3.13.7 | Сучасний, pinned для відтворюваності |
 | Package manager | uv | Швидкий, надійний locking через `uv.lock` |
 | ML бібліотека | scikit-learn (built-in GBR) | Без зовнішніх ML залежностей; прозорий, аудитований |
-| Основна модель | GradientBoostingRegressor | Сильна базова лінія для табличних часових рядів |
+| Вибір моделі | Validation MAE окремо для кожного горизонту | Кожен горизонт має власного переможця; пріоритет — 12m для річного планування |
 | GB гіперпараметри | 300 / 4 / 0.05 / 0.8 | Збалансований bias-variance; перевірено на синтетичних даних |
 | Валідація | Expanding window | Придатний для single-series forecasting |
 | Uncertainty quantification | Conformal prediction (тільки config) | Оголошений у `ForecastConfig`; НЕ реалізований |
 | Конфігурація | Python dataclasses (frozen) | Type-safe, IDE-friendly, валідовані в `__post_init__` |
-| Scene архітектура | Незалежні рекурсивні історії | Запобігає leakage; дозволяє per-scene counterfactuals |
+| Scene архітектура | Одна спільна рекурсивна Reference + незалежні місячні коригування | Запобігає накопиченню сценарного ефекту між місяцями |
 | Quarterly ключі | Tuple `(year, quarter)` | Дозволяє Q4 2026 ≠ Q4 2027 незалежність |
 | Monthly override precedence | Експліцитно в `MacroConfig.get_factor_score()` | Бізнес-вимога: місячна точність над quarterly |
 | Cap на коректировках | ±20% на місяць | Запобігає runaway scene divergence |
@@ -900,7 +896,7 @@ uv run pytest tests/test_data_generation.py -v
 - **Портфоліо-демонстрація** практик ML engineering, орієнтованих на продакшн
 - **Синтетичний end-to-end конвеєр** з відомою ground truth для валідації
 - **Інструмент сценарного аналізу** для підтримки бізнес-рішень (what-if exploration)
-- **Протестований, типізований, лінтований** (Phase 5 модулі сценаріїв: 0 mypy/ruff помилок; покриття: config.py 57%, adjustments.py 86%, factors.py 95%, forecast.py 100%)
+- **Протестований, типізований, лінтований** (426 тестів пройдено; загальне покриття 92%; перевірки Ruff та mypy успішні)
 
 ### Що цей проєкт НЕ є
 
@@ -922,6 +918,12 @@ uv run pytest tests/test_data_generation.py -v
 
 ---
 
+## Технічна документація
+
+У проєкті є впорядкований [архів технічної документації](docs/technical/README.md): історичні аудити, плани Phase 5.4, хронологія архітектурних рішень та перевірок. Історичні звіти мають відповідні позначки й не повинні сприйматися як опис поточного стану проєкту.
+
+---
+
 ## Авторство
 
 | Роль | Агент |
@@ -937,7 +939,6 @@ uv run pytest tests/test_data_generation.py -v
 
 ## Ліцензія
 
-Метадані ліцензії: MIT (`pyproject.toml`).
-Окремий файл `LICENSE` у репозиторії відсутній.
+Цей проєкт розповсюджується за ліцензією MIT. Деталі наведено у файлі [LICENSE](LICENSE).
 
 ---

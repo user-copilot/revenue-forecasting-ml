@@ -8,6 +8,8 @@ from demand_forecast.config import config
 from demand_forecast.data.features import create_promotion_features, prepare_features
 from demand_forecast.data.generate import generate_clean_data
 from demand_forecast.forecasting.predict import (
+    aggregate_annual,
+    aggregate_quarterly,
     generate_monthly_forecast,
     run_final_forecast,
 )
@@ -161,3 +163,30 @@ def test_model_recursive_methods_require_future_rows(forecast_data, model_class)
 
     with pytest.raises(ValueError, match="future_df is required"):
         model.predict_recursive(1, historical)
+
+
+def test_forecast_aggregates_mark_partial_calendar_periods():
+    monthly = pd.DataFrame(
+        {
+            "date": pd.date_range("2026-11-01", periods=14, freq="MS"),
+            "forecast": np.arange(1.0, 15.0),
+        }
+    )
+
+    quarterly = aggregate_quarterly(monthly)
+    annual = aggregate_annual(monthly)
+
+    assert quarterly["months_in_period"].tolist() == [2, 3, 3, 3, 3]
+    assert quarterly["is_complete_period"].tolist() == [False, True, True, True, True]
+    assert quarterly["period_status"].tolist() == [
+        "partial",
+        "complete",
+        "complete",
+        "complete",
+        "complete",
+    ]
+    assert annual["months_in_period"].tolist() == [2, 12]
+    assert annual["is_complete_period"].tolist() == [False, True]
+    assert annual["period_status"].tolist() == ["partial", "complete"]
+    assert quarterly["quarterly_forecast"].sum() == pytest.approx(monthly["forecast"].sum())
+    assert annual["annual_forecast"].sum() == pytest.approx(monthly["forecast"].sum())

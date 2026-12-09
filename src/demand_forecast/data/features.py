@@ -26,7 +26,7 @@ class FeatureSet:
 def create_lagged_features(
     df: pd.DataFrame,
     target_col: str = "total_revenue",
-    lags: list[int] = None,
+    lags: list[int] | None = None,
 ) -> pd.DataFrame:
     """
     Create lagged target features.
@@ -52,8 +52,8 @@ def create_lagged_features(
 def create_rolling_features(
     df: pd.DataFrame,
     target_col: str = "total_revenue",
-    windows: list[int] = None,
-    functions: list[str] = None,
+    windows: list[int] | None = None,
+    functions: list[str] | None = None,
 ) -> pd.DataFrame:
     """
     Create rolling window statistics on target.

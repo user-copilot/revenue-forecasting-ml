@@ -41,7 +41,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
-        if: github.repository != 'your-username/demand_forecasting_ml'  # Skip for forks
+        if: github.repository == 'user-copilot/demand-forecasting-ml'  # Upload only for the main repository
         with:
           files: ./coverage.xml
           flags: unittests
@@ -72,7 +72,6 @@ jobs:
 
       - name: Run mypy type checking
         run: uv run mypy src/
-        continue-on-error: true  # Optional for now
 
   # Optional: Build and test package
   build:

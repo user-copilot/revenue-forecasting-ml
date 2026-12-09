@@ -4,16 +4,15 @@ version = "0.1.0"
 description = "Demand Forecasting for a $20M Manufacturer - Portfolio Project"
 readme = "README.md"
 requires-python = ">=3.13"
-license = {text = "MIT"}
+license = "MIT"
 authors = [
-    {name = "Frank", email = "frank@example.com"}
+    {name = "Igor DS", email = "findepo@ukr.net"}
 ]
 keywords = ["demand-forecasting", "time-series", "machine-learning", "scikit-learn", "portfolio"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Education",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]

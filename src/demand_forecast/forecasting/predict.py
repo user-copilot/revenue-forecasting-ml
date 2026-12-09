@@ -147,24 +147,38 @@ def generate_monthly_forecast_direct(
 
 
 def aggregate_quarterly(monthly_forecast: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate monthly forecasts to quarterly."""
+    """Aggregate monthly forecasts and identify incomplete calendar quarters."""
     df = monthly_forecast.copy()
-    df["quarter"] = df["date"].dt.to_period("Q")
-    quarterly = df.groupby("quarter")["forecast"].sum().reset_index()
-    quarterly["quarter_str"] = quarterly["quarter"].astype(str)
-    quarterly = quarterly[["quarter_str", "forecast"]].rename(
-        columns={"quarter_str": "quarter", "forecast": "quarterly_forecast"}
+    df["date"] = pd.to_datetime(df["date"])
+    df["quarter_period"] = df["date"].dt.to_period("Q")
+    quarterly = (
+        df.groupby("quarter_period")
+        .agg(quarterly_forecast=("forecast", "sum"), months_in_period=("date", "nunique"))
+        .reset_index()
     )
-    return quarterly
+    quarterly["quarter"] = quarterly["quarter_period"].astype(str)
+    quarterly["is_complete_period"] = quarterly["months_in_period"].eq(3)
+    quarterly["period_status"] = np.where(quarterly["is_complete_period"], "complete", "partial")
+    return quarterly[
+        ["quarter", "quarterly_forecast", "months_in_period", "is_complete_period", "period_status"]
+    ]
 
 
 def aggregate_annual(monthly_forecast: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate monthly forecasts to annual."""
+    """Aggregate monthly forecasts and identify incomplete calendar years."""
     df = monthly_forecast.copy()
-    df["year"] = df["date"].dt.year
-    annual = df.groupby("year")["forecast"].sum().reset_index()
-    annual = annual.rename(columns={"year": "year", "forecast": "annual_forecast"})
-    return annual
+    df["date"] = pd.to_datetime(df["date"])
+    annual = (
+        df.assign(year=df["date"].dt.year)
+        .groupby("year")
+        .agg(annual_forecast=("forecast", "sum"), months_in_period=("date", "nunique"))
+        .reset_index()
+    )
+    annual["is_complete_period"] = annual["months_in_period"].eq(12)
+    annual["period_status"] = np.where(annual["is_complete_period"], "complete", "partial")
+    return annual[
+        ["year", "annual_forecast", "months_in_period", "is_complete_period", "period_status"]
+    ]
 
 
 def run_final_forecast(

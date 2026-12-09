@@ -2,12 +2,13 @@
 Tests for Phase 5.3 recursive scenario forecasting.
 
 Verifies:
-- Independent recursive histories per scenario
+- Shared unadjusted recursive model-reference path across scenarios
+- Independent monthly scenario adjustments
 - Correct month-by-month adjustment application
-- Base scenario equivalence to original GB reference
+- Base scenario equivalence to the selected-model reference
 - Scenario independence
 - Correct forecast horizon and dates
-- Preservation of original GB reference
+- Preservation of the selected-model reference
 - Full adjustment decomposition
 - Error handling and integration with Phase 5.2
 """
@@ -19,7 +20,9 @@ import pytest
 from demand_forecast.config import config
 from demand_forecast.data.features import prepare_features
 from demand_forecast.data.generate import generate_clean_data
+from demand_forecast.models.baselines import NaiveForecaster, SeasonalNaiveForecaster
 from demand_forecast.models.gb import GBForecaster
+from demand_forecast.models.ridge import RidgeForecaster
 from demand_forecast.scenarios.config import (
     create_base_scenario,
     create_optimistic_scenario,
@@ -55,11 +58,11 @@ def trained_model_and_data():
     return model, features.feature_names, historical_df, future_df
 
 
-class TestIndependentRecursiveHistories:
-    """Tests that each scenario maintains its own independent recursive history."""
+class TestScenarioOutputIndependence:
+    """Tests that scenario outputs remain distinct and do not interfere."""
 
-    def test_scenarios_have_separate_histories(self, trained_model_and_data):
-        """Each scenario's history is a separate DataFrame object."""
+    def test_scenarios_have_independent_outputs(self, trained_model_and_data):
+        """Each scenario produces its own adjusted forecast result."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         scenarios = {
@@ -92,8 +95,8 @@ class TestIndependentRecursiveHistories:
         assert not np.allclose(base_preds, pess_preds)
         assert not np.allclose(opt_preds, pess_preds)
 
-    def test_base_uses_own_history_not_others(self, trained_model_and_data):
-        """Base scenario's recursive history uses its own predictions."""
+    def test_base_scenario_output_is_valid(self, trained_model_and_data):
+        """Base scenario returns valid monthly outputs and adjustment details."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         base_scenario = create_base_scenario()
@@ -115,8 +118,8 @@ class TestIndependentRecursiveHistories:
             assert np.isfinite(adj.adjusted_revenue)
             assert adj.adjusted_revenue > 0
 
-    def test_scenario_histories_do_not_interfere(self, trained_model_and_data):
-        """Modifying one scenario's history doesn't affect others."""
+    def test_scenario_outputs_do_not_interfere(self, trained_model_and_data):
+        """Running one scenario does not change the outputs of another."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         # Run scenarios individually
@@ -220,7 +223,7 @@ class TestMonthByMonthAdjustmentApplication:
                 assert abs(adj.total_adjustment) <= 0.20
 
     def test_adjusted_revenue_formula(self, trained_model_and_data):
-        """Adjusted revenue = GB_prediction * (1 + final_adjustment)."""
+        """Adjusted revenue = model_prediction * (1 + final_adjustment)."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         base_scenario = create_base_scenario()
@@ -233,7 +236,7 @@ class TestMonthByMonthAdjustmentApplication:
         )
 
         for adj in result.monthly_adjustments:
-            expected = adj.gb_prediction * (1.0 + adj.final_adjustment)
+            expected = adj.model_prediction * (1.0 + adj.final_adjustment)
             assert np.isclose(adj.adjusted_revenue, expected, rtol=1e-10)
 
     def test_adjustment_decomposition_preserved(self, trained_model_and_data):
@@ -280,11 +283,11 @@ class TestMonthByMonthAdjustmentApplication:
             assert "marketing_effectiveness_override_applied" in adj.macro_impact
 
 
-class TestBaseEquivalenceToGB:
-    """Tests that Base scenario reproduces original GB reference."""
+class TestBaseEquivalenceToModelReference:
+    """Tests that Base scenario reproduces original model reference."""
 
-    def test_base_equals_gb_reference(self, trained_model_and_data):
-        """Base scenario with zero deviations matches GB reference within 1e-10."""
+    def test_base_equals_model_reference(self, trained_model_and_data):
+        """Base scenario with zero deviations matches model reference within 1e-10."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         # Run all forecasts
@@ -295,11 +298,11 @@ class TestBaseEquivalenceToGB:
             feature_names=feature_names,
         )
 
-        gb_preds = collection.gb_reference.monthly_forecast["forecast"].values
+        reference_preds = collection.model_reference.monthly_forecast["forecast"].values
         base_preds = collection.base.monthly_forecast["forecast"].values
 
         # Should match within numerical precision
-        max_diff = np.max(np.abs(gb_preds - base_preds))
+        max_diff = np.max(np.abs(reference_preds - base_preds))
         assert max_diff < 1e-10, f"Max difference: {max_diff}"
 
     def test_base_scenario_config_has_zero_deviations(self):
@@ -514,8 +517,8 @@ class TestQ4YearQuarterIndependence:
         for adj in q4_2027_adjs:
             assert adj.macro_impact["year"] == 2027
 
-    def test_base_equals_gb_reference_preserved(self, trained_model_and_data):
-        """Base scenario still matches GB reference within 1e-10 (regression guard)."""
+    def test_base_equals_model_reference_preserved(self, trained_model_and_data):
+        """Base scenario still matches model reference within 1e-10 (regression guard)."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         collection = run_all_scenario_forecasts(
@@ -525,21 +528,21 @@ class TestQ4YearQuarterIndependence:
             feature_names=feature_names,
         )
 
-        gb_preds = collection.gb_reference.monthly_forecast["forecast"].values
+        reference_preds = collection.model_reference.monthly_forecast["forecast"].values
         base_preds = collection.base.monthly_forecast["forecast"].values
 
-        max_diff = np.max(np.abs(gb_preds - base_preds))
-        assert max_diff < 1e-10, f"Base/GB equivalence broken: max diff = {max_diff}"
+        max_diff = np.max(np.abs(reference_preds - base_preds))
+        assert max_diff < 1e-10, f"Base/model-reference equivalence broken: max diff = {max_diff}"
 
 
-class TestGBReferencePreservation:
-    """Tests that original GB reference is preserved and independent."""
+class TestModelReferencePreservation:
+    """Tests that original model reference is preserved and independent."""
 
-    def test_gb_reference_unchanged_by_scenarios(self, trained_model_and_data):
-        """Running scenarios doesn't modify GB reference."""
+    def test_model_reference_unchanged_by_scenarios(self, trained_model_and_data):
+        """Running scenarios doesn't modify model reference."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
-        # Get GB reference by running collection
+        # Get model reference by running collection
         collection = run_all_scenario_forecasts(
             historical_df=historical_df,
             original_future_df=future_df,
@@ -547,7 +550,7 @@ class TestGBReferencePreservation:
             feature_names=feature_names,
         )
 
-        gb_preds = collection.gb_reference.monthly_forecast["forecast"].values
+        reference_preds = collection.model_reference.monthly_forecast["forecast"].values
 
         # Run again - should get identical results
         collection2 = run_all_scenario_forecasts(
@@ -557,12 +560,12 @@ class TestGBReferencePreservation:
             feature_names=feature_names,
         )
 
-        gb_preds2 = collection2.gb_reference.monthly_forecast["forecast"].values
+        reference_preds2 = collection2.gb_reference.monthly_forecast["forecast"].values
 
-        assert np.allclose(gb_preds, gb_preds2)
+        assert np.allclose(reference_preds, reference_preds2)
 
-    def test_gb_reference_has_no_adjustments(self, trained_model_and_data):
-        """GB reference has empty adjustments tuple."""
+    def test_model_reference_has_no_adjustments(self, trained_model_and_data):
+        """model reference has empty adjustments tuple."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         collection = run_all_scenario_forecasts(
@@ -572,11 +575,11 @@ class TestGBReferencePreservation:
             feature_names=feature_names,
         )
 
-        assert len(collection.gb_reference.monthly_adjustments) == 0
-        assert collection.gb_reference.scenario_name == "gb_reference"
+        assert len(collection.model_reference.monthly_adjustments) == 0
+        assert collection.model_reference.scenario_name == "model_reference"
 
-    def test_gb_reference_is_properly_constructed(self, trained_model_and_data):
-        """GB reference forecast has correct structure and values."""
+    def test_model_reference_is_properly_constructed(self, trained_model_and_data):
+        """model reference forecast has correct structure and values."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         collection = run_all_scenario_forecasts(
@@ -586,13 +589,13 @@ class TestGBReferencePreservation:
             feature_names=feature_names,
         )
 
-        # GB reference should have 14 months of predictions
-        assert len(collection.gb_reference.monthly_forecast) == 14
-        assert len(collection.gb_reference.monthly_adjustments) == 0
-        assert collection.gb_reference.scenario_name == "gb_reference"
+        # model reference should have 14 months of predictions
+        assert len(collection.model_reference.monthly_forecast) == 14
+        assert len(collection.model_reference.monthly_adjustments) == 0
+        assert collection.model_reference.scenario_name == "model_reference"
 
         # All predictions should be finite and positive
-        preds = collection.gb_reference.monthly_forecast["forecast"].values
+        preds = collection.model_reference.monthly_forecast["forecast"].values
         assert all(np.isfinite(preds))
         assert all(preds > 0)
 
@@ -747,7 +750,7 @@ class TestResultStructures:
         assert isinstance(adj, MonthlyAdjustmentDetail)
         assert isinstance(adj.month, str)
         assert isinstance(adj.quarter, int)
-        assert isinstance(adj.gb_prediction, float)
+        assert isinstance(adj.model_prediction, float)
         assert isinstance(adj.total_adjustment, float)
         assert isinstance(adj.final_adjustment, float)
         assert isinstance(adj.cap_applied, bool)
@@ -770,7 +773,7 @@ class TestResultStructures:
         )
 
         assert isinstance(collection, ScenarioForecastCollection)
-        assert isinstance(collection.gb_reference, ScenarioForecastResult)
+        assert isinstance(collection.model_reference, ScenarioForecastResult)
         assert isinstance(collection.optimistic, ScenarioForecastResult)
         assert isinstance(collection.base, ScenarioForecastResult)
         assert isinstance(collection.pessimistic, ScenarioForecastResult)
@@ -798,8 +801,8 @@ class TestFeatureParity:
         assert all(np.isfinite(preds))
         assert all(preds > 0)
 
-    def test_lag_features_use_scenario_history(self, trained_model_and_data):
-        """Lag features use the scenario's own adjusted predictions."""
+    def test_scenario_adjustments_do_not_change_model_reference_path(self, trained_model_and_data):
+        """Different scenario adjustments leave model predictions unchanged."""
         model, feature_names, historical_df, future_df = trained_model_and_data
 
         base_scenario = create_base_scenario()
@@ -811,9 +814,8 @@ class TestFeatureParity:
             feature_names=feature_names,
         )
 
-        # Verify that the scenario history was built with adjusted predictions
-        # by checking that predictions differ from what GB would predict
-        # without adjustments (for non-base scenarios)
+        # The scenario outputs differ, but their underlying model predictions
+        # must follow the same unadjusted recursive reference path.
         opt_result = run_scenario_forecast(
             scenario=create_optimistic_scenario(),
             historical_df=historical_df,
@@ -822,9 +824,164 @@ class TestFeatureParity:
             feature_names=feature_names,
         )
 
-        # Optimistic and base should have different predictions
-        # because their recursive histories differ
+        opt_model_preds = [item.model_prediction for item in opt_result.monthly_adjustments]
+        base_model_preds = [item.model_prediction for item in result.monthly_adjustments]
+        assert np.allclose(opt_model_preds, base_model_preds, atol=1e-10, rtol=0)
         assert not np.allclose(
             opt_result.monthly_forecast["forecast"].values,
             result.monthly_forecast["forecast"].values,
         )
+
+
+def test_scenario_aggregates_mark_partial_calendar_periods(trained_model_and_data):
+    model, feature_names, historical_df, future_df = trained_model_and_data
+    result = run_scenario_forecast(
+        scenario=create_base_scenario(),
+        historical_df=historical_df,
+        original_future_df=future_df,
+        model=model,
+        feature_names=feature_names,
+    )
+
+    assert result.quarterly_forecast["months_in_period"].tolist() == [2, 3, 3, 3, 3]
+    assert result.quarterly_forecast["is_complete_period"].tolist() == [
+        False,
+        True,
+        True,
+        True,
+        True,
+    ]
+    assert result.annual_forecast["months_in_period"].tolist() == [2, 12]
+    assert result.annual_forecast["is_complete_period"].tolist() == [False, True]
+
+
+class TestSelectedBaselineModelIntegration:
+    """The scenario engine keeps model recursion separate from adjustments."""
+
+    def test_all_scenarios_reuse_one_model_reference_path(
+        self, trained_model_and_data, monkeypatch
+    ):
+        _, feature_names, historical_df, future_df = trained_model_and_data
+        features = prepare_features(historical_df, "total_revenue")
+        model = NaiveForecaster().fit(features.X, features.y)
+        original_predict_recursive = model.predict_recursive
+        calls = 0
+
+        def counted_predict_recursive(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return original_predict_recursive(*args, **kwargs)
+
+        monkeypatch.setattr(model, "predict_recursive", counted_predict_recursive)
+        horizon = 14
+        run_all_scenario_forecasts(
+            historical_df=historical_df,
+            original_future_df=future_df,
+            model=model,
+            feature_names=feature_names,
+            horizon=horizon,
+        )
+
+        assert calls == horizon
+
+    def test_ridge_scenarios_share_unadjusted_model_predictions(self, trained_model_and_data):
+        _, feature_names, historical_df, future_df = trained_model_and_data
+        features = prepare_features(historical_df, "total_revenue")
+        model = RidgeForecaster(alphas=[0.1, 1.0], cv=3).fit(features.X, features.y)
+
+        collection = run_all_scenario_forecasts(
+            historical_df=historical_df,
+            original_future_df=future_df,
+            model=model,
+            feature_names=feature_names,
+            horizon=14,
+        )
+
+        reference = collection.model_reference.monthly_forecast["forecast"].to_numpy()
+        for scenario_result in (collection.optimistic, collection.base, collection.pessimistic):
+            model_predictions = np.array(
+                [item.model_prediction for item in scenario_result.monthly_adjustments]
+            )
+            assert np.allclose(model_predictions, reference, atol=1e-10, rtol=0)
+
+    def test_naive_model_does_not_compound_previous_adjustment(self, trained_model_and_data):
+        _, feature_names, historical_df, future_df = trained_model_and_data
+        features = prepare_features(historical_df, "total_revenue")
+        model = NaiveForecaster().fit(features.X, features.y)
+
+        result = run_scenario_forecast(
+            scenario=create_optimistic_scenario(),
+            historical_df=historical_df,
+            original_future_df=future_df,
+            model=model,
+            feature_names=feature_names,
+            horizon=3,
+        )
+
+        adjustments = result.monthly_adjustments
+        assert len(adjustments) == 3
+        assert adjustments[0].model_prediction == pytest.approx(
+            historical_df["total_revenue"].iloc[-1]
+        )
+        # Naive's next-step baseline stays on the unadjusted reference value.
+        assert adjustments[1].model_prediction == pytest.approx(adjustments[0].model_prediction)
+        assert adjustments[1].model_prediction != pytest.approx(adjustments[0].adjusted_revenue)
+
+    @pytest.mark.parametrize(
+        "model_factory",
+        [
+            NaiveForecaster,
+            lambda: SeasonalNaiveForecaster(seasonality=12),
+        ],
+        ids=["naive", "seasonal-naive"],
+    )
+    def test_all_scenarios_share_unadjusted_model_predictions(
+        self, trained_model_and_data, model_factory
+    ):
+        _, feature_names, historical_df, future_df = trained_model_and_data
+        features = prepare_features(historical_df, "total_revenue")
+        model = model_factory().fit(features.X, features.y)
+
+        collection = run_all_scenario_forecasts(
+            historical_df=historical_df,
+            original_future_df=future_df,
+            model=model,
+            feature_names=feature_names,
+            horizon=14,
+        )
+
+        reference = collection.model_reference.monthly_forecast["forecast"].to_numpy()
+        for scenario_result in (collection.optimistic, collection.base, collection.pessimistic):
+            model_predictions = np.array(
+                [item.model_prediction for item in scenario_result.monthly_adjustments]
+            )
+            assert np.allclose(model_predictions, reference, atol=1e-10, rtol=0)
+
+    @pytest.mark.parametrize(
+        "model_factory",
+        [
+            NaiveForecaster,
+            lambda: SeasonalNaiveForecaster(seasonality=12),
+        ],
+        ids=["naive", "seasonal-naive"],
+    )
+    def test_base_matches_selected_model_reference(self, trained_model_and_data, model_factory):
+        _, feature_names, historical_df, future_df = trained_model_and_data
+        features = prepare_features(historical_df, "total_revenue")
+        model = model_factory().fit(features.X, features.y)
+
+        collection = run_all_scenario_forecasts(
+            historical_df=historical_df,
+            original_future_df=future_df,
+            model=model,
+            feature_names=feature_names,
+            horizon=14,
+            model_name="test-baseline",
+        )
+
+        reference = collection.model_reference.monthly_forecast["forecast"].to_numpy()
+        base = collection.base.monthly_forecast["forecast"].to_numpy()
+        assert collection.model_name == "test-baseline"
+        assert len(reference) == 14
+        assert np.allclose(reference, base, atol=1e-10, rtol=0)
+        assert collection.gb_reference is collection.model_reference
