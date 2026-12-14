@@ -33,7 +33,7 @@ A complete, reproducible machine learning portfolio project demonstrating end-to
 
 ## Project Overview
 
-This project builds a demand forecasting pipeline for a **synthetic** $20M manufacturing business using monthly data from **January 2019 through December 2027 (108 months total)**. It demonstrates production-oriented ML practices including:
+This project builds an aggregate monthly revenue forecasting pipeline for a **synthetic** $20M manufacturing business. It uses **94 historical monthly observations** (January 2019 – October 2026) and generates a **14-month forecast** (November 2026 – December 2027). It demonstrates production-oriented ML practices including:
 
 - **Synthetic data generation** with realistic patterns: piecewise trend (4 phases), explicit zero-sum seasonality, Ukrainian calendar (pre-war/wartime), ROAS-based marketing, natural outliers (~2% at 3σ dynamic)
 - **Data preprocessing** handling duplicates, missing values, and outliers
@@ -173,6 +173,10 @@ Phase 5 is now integrated with the same horizon-specific selection protocol. The
 
 > **Note**: Marketing Effectiveness coefficients are **all zeros** in the approved impact matrix. The `marketing_effectiveness` output is driven solely by manual overrides in scenario configs (Optimistic: +0.03, Pessimistic: -0.03).
 
+**How to interpret editable macro settings:** A coefficient defines the strength of a factor's impact; the factor score defines the direction and intensity of the assumption. Changing a coefficient alone does not affect the forecast when the corresponding macro-factor score is zero. To activate an assumption, set both the coefficient and a non-zero factor score.
+
+The editable settings are in **Cell 6** of the [scenario forecasting notebook](notebooks/04_forecasting_scenarios.ipynb#user-editable-parameter-block-cell-6).
+
 ### Sensitivity Configuration (Shared Across All 3 Scenarios)
 
 | Parameter | Value | Note |
@@ -204,8 +208,8 @@ The `04_forecasting_scenarios.ipynb` notebook produces six business-ready output
 |---|--------|--------|-------------|
 | **1** | **Monthly Forecast Table** | `pd.DataFrame` 14×4 | Index="YYYY-MM", columns=[Selected-Model Reference, Optimistic, Base, Pessimistic] |
 | **2** | **Quarterly & Annual Comparisons** | Two `pd.DataFrame`s | Quarterly: 5 rows (Q4 2026 partial + Q1–Q4 2027)<br>Annual: 2 rows (2026 Nov–Dec, 2027 full) |
-| **3** | **Historical + Forecast Chart** | Matplotlib Figure | Actual `total_revenue` (94 historical months) + 4 scenario lines (14 forecast months) |
-| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 4 lines over 14-month horizon only (Selected-Model Ref, Opt, Base, Pes) |
+| **3** | **Historical + Forecast Chart** | Matplotlib Figure | Actual `total_revenue` (94 historical months) + 3 forecast lines: Model Reference / Base, Optimistic, and Pessimistic (14 forecast months) |
+| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 3 lines over the 14-month horizon: Model Reference / Base, Optimistic, and Pessimistic |
 | **5** | **Factor Contribution Tables** | `dict[str, pd.DataFrame]` | Per-scenario monthly decomposition: demand, marketing, interaction, promo budget, promo intensity, macro market demand, macro marketing effectiveness |
 | **6** | **Dynamic Business Interpretation** | Markdown | Auto-generated text: key drivers, cap bindings, scenario deltas, Q4 2026 vs 2027 independence note |
 
@@ -253,14 +257,14 @@ All tables use `display(df)` for rich Jupyter rendering. Verification cell asser
 | Model random_state | 42 (GBRegressor, Ridge CV, train/test splits) |
 | Dependencies | Exact versions locked in `uv.lock` |
 
-> **Seed separation**: Generation uses seed 42 for all natural stochasticity. Artificial quality defects use seed 43 on a **copy** of the clean data. The clean dataset is never modified.
+> **Seed separation**: The main data generator uses seed 42 for trend noise, seasonality, and marketing. Natural outlier injection uses seed 142 (cfg.random_seed + 100). Artificial quality defects use seed 43 on a **copy** of the clean data. The clean dataset is never modified.
 
 ---
 
 ## Project Structure
 
 ```
-demand-forecasting-ml/
+revenue-forecasting-ml/
 ├── data/
 │   ├── raw/                 # Generated synthetic data (gitignored)
 │   └── processed/           # Cleaned features (gitignored)
@@ -335,8 +339,8 @@ demand-forecasting-ml/
 
 ```bash
 # Clone and enter the project
-git clone https://github.com/user-copilot/demand-forecasting-ml.git
-cd demand-forecasting-ml
+git clone https://github.com/user-copilot/revenue-forecasting-ml.git
+cd revenue-forecasting-ml
 
 # Create virtual environment and install dependencies
 uv sync --all-extras
@@ -508,7 +512,7 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 
 ## Огляд проєкту
 
-Цей проєкт будує конвеєр прогнозування попиту для **синтетичного** виробничого бізнесу на $20M з використанням місячних даних з **січня 2019 по грудень 2027 (108 місяців усього)**. Він демонструє практики ML, орієнтовані на продакшн:
+Цей проєкт будує конвеєр прогнозування **сукупної місячної виручки** для **синтетичного** виробничого бізнесу на $20M. Він використовує **94 історичні місячні спостереження** (січень 2019 – жовтень 2026) і формує **14-місячний прогноз** (листопад 2026 – грудень 2027). Проєкт демонструє практики ML, орієнтовані на продакшн:
 
 - **Генерація синтетичних даних** з реалістичними патернами: кусково-лінійний тренд (4 фази), експліцитна zero-sum сезонність, український календар (передвоєнний/воєнний час), ROAS-базовий маркетинг, природні викиди (~2% за 3σ динамічно)
 - **Попередня обробка даних** з обробкою дублікатів, пропущених значень та викидів
@@ -648,6 +652,10 @@ Phase 5 тепер інтегровано з тією самою методол�
 
 > **Примітка**: Коефіцієнти Marketing Effectiveness — **всі нулі** у затвердженій impact matrix. Вихід `marketing_effectiveness` формується виключно ручними оверрайдами в конфігах сценаріїв (Optimistic: +0.03, Pessimistic: -0.03).
 
+**Як інтерпретувати налаштування макрофакторів:** Коефіцієнт задає силу впливу фактора, а оцінка фактора — напрям і інтенсивність припущення. Зміна коефіцієнта сама по собі не впливає на прогноз, якщо відповідна оцінка макрофактора дорівнює нулю. Щоб активувати припущення, потрібно задати і коефіцієнт, і ненульову оцінку фактора.
+
+Налаштування доступні у **Cell 6** [ноутбука сценарного прогнозування](notebooks/04_forecasting_scenarios.ipynb#user-editable-parameter-block-cell-6).
+
 ### Конфігурація чутливості (Shared Across All 3 Scenarios)
 
 | Параметр | Значення | Примітка |
@@ -679,8 +687,8 @@ Phase 5 тепер інтегровано з тією самою методол�
 |---|-------|--------|------|
 | **1** | **Monthly Forecast Table** | `pd.DataFrame` 14×4 | Index="YYYY-MM", columns=[Selected-Model Reference, Optimistic, Base, Pessimistic] |
 | **2** | **Quarterly & Annual Comparisons** | Два `pd.DataFrame` | Quarterly: 5 рядків (Q4 2026 partial + Q1–Q4 2027)<br>Annual: 2 рядки (2026 лис-груд, 2027 повний) |
-| **3** | **Historical + Forecast Chart** | Matplotlib Figure | Actual `total_revenue` (94 історичних місяці) + 4 сценарні лінії (14 прогнозних місяців) |
-| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 4 лінії на 14-місячному горизонті (Selected-Model Ref, Opt, Base, Pes) |
+| **3** | **Historical + Forecast Chart** | Matplotlib Figure | Actual `total_revenue` (94 історичні місяці) + 3 прогнозні лінії: Model Reference / Base, Optimistic і Pessimistic (14 прогнозних місяців) |
+| **4** | **Scenario Comparison Chart** | Matplotlib Figure | 3 лінії на 14-місячному горизонті: Model Reference / Base, Optimistic і Pessimistic |
 | **5** | **Factor Contribution Tables** | `dict[str, pd.DataFrame]` | Розбивка по сценарах/місяцях: demand, marketing, interaction, promo budget, promo intensity, macro market demand, macro marketing effectiveness |
 | **6** | **Dynamic Business Interpretation** | Markdown | Автогенерований текст: ключові драйвери, спрацювання капів, дельти сценаріїв, нотатка про незалежність Q4 2026 vs 2027 |
 
@@ -694,7 +702,6 @@ Phase 5 тепер інтегровано з тією самою методол�
 
 - **426 тестів зібрано та успішно пройдено** в останньому повному запуску (exit code 0; 2026-12-08)
 - Покриття коду: **92% загалом**. Тестовий набір охоплює walk-forward валідацію, baseline-моделі, інжиніринг ознак, генерацію даних, EDA, прогнозування, моделі та сценарну логіку.
-- Нижче наведено актуальну кількість тестів за результатами збору pytest для кожного файлу.
 
 
 ### Ключові інваріанти, перевірені тестами
@@ -729,14 +736,14 @@ Phase 5 тепер інтегровано з тією самою методол�
 | Model random_state | 42 (GBRegressor, Ridge CV, train/test splits) |
 | Залежності | Точні версії зафіксовані у `uv.lock` |
 
-> **Розділення seed'ів**: Генерація використовує seed 42 для всієї природної стохастичності. Штучні дефекти якості використовують seed 43 на **копії** чистих даних. Чистий датасет ніколи не модифікується.
+> **Розділення seed'ів**: Основний генератор даних використовує seed 42 для шуму тренду, сезонності та маркетингу. Генерація природних викидів використовує seed 142 (cfg.random_seed + 100). Штучні дефекти якості додаються з seed 43 до **копії** чистих даних. Чистий датасет ніколи не змінюється.
 
 ---
 
 ## Структура проєкту
 
 ```
-demand-forecasting-ml/
+revenue-forecasting-ml/
 ├── data/
 │   ├── raw/                 # Згенеровані синтетичні дані (gitignored)
 │   └── processed/           # Очищені ознаки (gitignored)
@@ -811,8 +818,8 @@ demand-forecasting-ml/
 
 ```bash
 # Клонування та вхід у проєкт
-git clone https://github.com/user-copilot/demand-forecasting-ml.git
-cd demand-forecasting-ml
+git clone https://github.com/user-copilot/revenue-forecasting-ml.git
+cd revenue-forecasting-ml
 
 # Створення venv та встановлення залежностей
 uv sync --all-extras
