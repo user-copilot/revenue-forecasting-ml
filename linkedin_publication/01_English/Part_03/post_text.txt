@@ -1,0 +1,57 @@
+Revenue Forecasting for a Manufacturer with Approximately $20M in Annual Revenue | Part 3
+
+From model validation to the 2027 revenue outlook.
+
+In the previous part, Gradient Boosting performed best for 1- and 3-month forecast horizons, while the Naive model achieved the lowest MAE for the 12-month horizon.
+
+Since this project focuses on the annual revenue outlook, the Naive model was selected as the reference forecasting approach. It uses the latest observed monthly revenue as the basis for future monthly predictions.
+
+2027 Revenue Scenarios
+
+The Model Reference scenario corresponds to an average monthly revenue level of approximately $1.75M, resulting in a total forecast revenue of $21.00M for 2027.
+
+- Pessimistic: $19.95M
+
+- Model Reference / Base: $21.00M
+
+- Optimistic: $22.15M
+
+Understanding the scenarios
+
+Model Reference — the forecast produced by the selected ML model, without scenario adjustments.
+
+Base — a scenario that replicates this forecast and serves as a neutral benchmark for comparison with Optimistic and Pessimistic scenarios.
+
+Optimistic and Pessimistic scenarios show how alternative business assumptions can change the revenue outlook.
+
+Adjustable business assumptions
+
+The scenario analysis incorporates three macroeconomic and business factors:
+
+- Military Situation
+
+- Tax Policy
+
+- Economic Recovery Funding
+
+Their impact is represented through predefined assumptions and coefficients. Users can adjust the impact coefficients and macro-factor scores to reflect their own business expectations.
+
+The coefficient defines the strength of the impact, while the score defines its direction and intensity. A coefficient change alone has no effect if the corresponding factor score is zero.
+
+These coefficients are expert-defined starting points, not causal effects automatically learned by the ML model. Scenario adjustments are applied independently to each forecast month rather than compounded over time.
+
+The result is a flexible way to explore how different assumptions may affect the company's revenue outlook.
+
+Parameter customization
+
+The current notebook includes a dedicated parameter block in Cell 6:
+
+https://github.com/user-copilot/revenue-forecasting-ml/blob/main/notebooks/04_forecasting_scenarios.ipynb#user-editable-parameter-block-cell-6
+
+If needed, an interactive interface with sliders for adjusting these parameters can be developed for a prospective client.
+
+Coming next in Part 4: how users can configure the scenario assumptions. Part 5 will focus on interpreting the forecast outputs and the next steps toward a customer-specific solution.
+
+Project repository: https://github.com/user-copilot/revenue-forecasting-ml
+
+#Python #MachineLearning #RevenueForecasting #BusinessAnalytics #ScenarioAnalysis

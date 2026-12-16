@@ -1,0 +1,40 @@
+Revenue Forecasting for a Manufacturer with Approximately $20M in Annual Revenue | Part 2
+
+Comparing forecasting models: complexity does not guarantee better results
+
+After preparing the dataset, I compared four forecasting approaches:
+
+- Naive
+
+- Seasonal Naive
+
+- Ridge Regression
+
+- Gradient Boosting
+
+To evaluate them, I used walk-forward validation: models were tested on successive time-based validation windows, using only historical information available at each forecast origin.
+
+Model performance was evaluated using four metrics: MAE (Mean Absolute Error), RMSE (Root Mean Squared Error), WAPE (Weighted Absolute Percentage Error), and MASE (Mean Absolute Scaled Error).
+
+MAE was used as the primary model selection criterion. A lower MAE indicates a smaller average absolute forecast error.
+
+The results depended on the forecast horizon:
+
+Forecast horizon — Best-performing model — Validation MAE — Validation windows
+- 1 month — Gradient Boosting — $118,841 — 34 windows
+- 3 months — Gradient Boosting — $136,208 — 11 windows
+- 12 months — Naive — $165,107 — 2 windows
+
+The key finding: Gradient Boosting performed best for the 1- and 3-month horizons, while the simple Naive model performed best for the 12-month horizon.
+
+This illustrates why model selection should be horizon-specific. A more sophisticated algorithm does not automatically produce a better forecast.
+
+An important limitation: the 12-month result is based on only two validation windows. This is limited evidence, so the apparent advantage of the Naive model at that horizon should be interpreted cautiously.
+
+The figures above are validation results, not final test-set performance.
+
+In the next part: I’ll examine the selected forecasting approach and the resulting revenue outlook, including the scenario analysis.
+
+Project repository: https://github.com/user-copilot/revenue-forecasting-ml
+
+#RevenueForecasting #MachineLearning #TimeSeries #ModelValidation #Python

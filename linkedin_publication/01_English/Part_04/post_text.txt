@@ -1,0 +1,30 @@
+Revenue Forecasting for a Manufacturer with Approximately $20M in Annual Revenue | Part 4
+
+**Configuring revenue scenarios: from assumptions to business inputs**
+
+The previous part introduced the 2027 revenue scenarios. This installment focuses on how a user can adjust the assumptions behind them.
+
+**Editable settings in Cell 6**
+
+The notebook provides a dedicated parameter block where users can configure:
+- Impact coefficients for Military Situation, Tax Policy, and Economic Recovery Funding.
+- Quarterly macro-factor scores and monthly overrides.
+- Promotional budget deviations and promotion intensity for the Optimistic, Base, and Pessimistic scenarios.
+
+The available macro scores are -5, -3, -1, 0, 1, 3, and 5. Monthly overrides take precedence over quarterly scores.
+
+**Business assumptions in the synthetic dataset**
+
+The demonstration also includes two business factors:
+- Marketing: revenue impact is calculated using an assumed ROAS of 2.0.
+- Scheduled promotions: a deterministic 15% uplift is applied to the revenue trend.
+
+These are transparent modelling assumptions for a synthetic dataset. Macro coefficients are expert-defined inputs, not causal effects learned by the ML model.
+
+Cell 6 makes the assumptions visible and editable. A future customer-facing version could provide a simpler interface, such as sliders, instead of requiring users to edit notebook code.
+
+**In Part 5:** how to interpret the forecast outputs, what the flat reference line actually means, and how this prototype could evolve into a customer-specific planning tool.
+
+Project repository: https://github.com/user-copilot/revenue-forecasting-ml
+
+#Python #MachineLearning #RevenueForecasting #BusinessAnalytics #ScenarioPlanning

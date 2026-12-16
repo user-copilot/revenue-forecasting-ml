@@ -1,0 +1,27 @@
+Revenue Forecasting for a Manufacturer with Approximately $20M in Annual Revenue | Part 5
+
+**Interpreting the forecast and looking beyond the prototype**
+
+The notebook produces several outputs to support business analysis: a monthly revenue forecast, quarterly and annual scenario comparisons, historical and forecast charts, factor contribution tables, and an automatically generated business interpretation.
+
+**Why does the Model Reference forecast appear as a flat line?**
+
+The selected Naive model carries the latest observed monthly revenue forward unchanged across the forecast period. It provides a simple and transparent reference benchmark, but it does not capture seasonality, changing trends, or other month-to-month business dynamics.
+
+Therefore, the flat line should not be interpreted as a realistic monthly financial plan. The Optimistic and Pessimistic scenarios show how additional assumptions shift this baseline; they do not replace a model capable of capturing the full dynamics of a business.
+
+**What could a customer-specific next version add?**
+
+A more advanced solution could include:
+- Seasonal forecasting to capture recurring monthly and quarterly patterns.
+- Dynamic trend modelling to reflect changing growth and market conditions.
+- Prediction intervals to quantify forecast uncertainty.
+- Additional business drivers such as the order pipeline, pricing changes, product mix, capacity constraints, and customer demand.
+
+The final model and its features would be selected and validated against the customer’s own historical data and business requirements.
+
+This project is a portfolio demonstration based on synthetic data. Its purpose is to show a forecasting workflow and scenario-analysis approach — not to present the results as a forecast for a real company.
+
+Project repository: https://github.com/user-copilot/revenue-forecasting-ml
+
+#Python #MachineLearning #RevenueForecasting #BusinessAnalytics #ScenarioPlanning

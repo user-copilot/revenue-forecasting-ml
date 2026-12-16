@@ -4,7 +4,7 @@
 
 <a id="english"></a>
 
-A complete, reproducible machine learning portfolio project demonstrating end-to-end **aggregate monthly revenue forecasting** for a synthetic $20M manufacturing business using Python and scikit-learn.
+A complete, reproducible machine learning portfolio project demonstrating end-to-end **annual revenue forecasting** for a synthetic $20M manufacturing business using Python and scikit-learn.
 
 > **Important**: This is a **portfolio demonstration project**. All data is **synthetic** and generated from code. No real client data is used. The business scenario, parameters, and generated values are entirely artificial. The project forecasts **aggregate monthly revenue** — it does **not** perform SKU-level demand forecasting.
 
@@ -26,8 +26,9 @@ A complete, reproducible machine learning portfolio project demonstrating end-to
 12. [Key Technical Decisions](#key-technical-decisions)
 13. [Methodological Transparency](#methodological-transparency)
 14. [Technical Documentation](#technical-documentation)
-15. [Attribution](#attribution)
-16. [License](#license)
+15. [LinkedIn Publication Series](#linkedin-publication-series)
+16. [Attribution](#attribution)
+17. [License](#license)
 
 ---
 
@@ -458,6 +459,12 @@ The project includes a structured [technical documentation archive](docs/technic
 
 ---
 
+## LinkedIn Publication Series
+
+The project is also presented in a five-part bilingual [LinkedIn publication series](linkedin_publication/README_publication.txt): five English posts and five Ukrainian posts. The archive preserves the published texts and their visuals.
+
+---
+
 ## Attribution
 
 | Role | Agent |
@@ -481,9 +488,9 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 
 <a id="українська"></a>
 
-# Прогнозування сукупної місячної виручки виробника на $20M
+# Прогнозування виручки виробника на річному горизонті ($20M)
 
-Повний, відтворюваний портфоліо-проект машинного навчання, що демонструє комплексне **прогнозування сукупної місячної виручки** для синтетичного виробничого бізнесу на $20M з використанням Python та scikit-learn.
+Повний, відтворюваний портфоліо-проект машинного навчання, що демонструє комплексне **прогнозування виручки виробника на річному горизонті** для синтетичного виробничого бізнесу на $20M з використанням Python та scikit-learn.
 
 > **Важливо**: Це **портфоліо-демонстраційний проєкт**. Усі дані **синтетичні** і згенеровані кодом. Жодних реальних клієнтських даних не використовується. Бізнес-сценарій, параметри та згенеровані значення повністю штучні. Проєкт прогнозує **сукупну місячну виручку** — він **НЕ** виконує SKU-level прогнозування попиту.
 
@@ -505,8 +512,9 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 12. [Ключові технічні рішення](#ключові-технічні-рішення)
 13. [Методологічна прозорість](#методологічна-прозорість)
 14. [Технічна документація](#технічна-документація)
-15. [Авторство](#авторство)
-16. [Ліцензія](#ліцензія-1)
+15. [Серія публікацій у LinkedIn](#серія-публікацій-у-linkedin)
+16. [Авторство](#авторство)
+17. [Ліцензія](#ліцензія-1)
 
 ---
 
@@ -934,6 +942,12 @@ uv run pytest tests/test_data_generation.py -v
 ## Технічна документація
 
 У проєкті є впорядкований [архів технічної документації](docs/technical/README.md): історичні аудити, плани Phase 5.4, хронологія архітектурних рішень та перевірок. Історичні звіти мають відповідні позначки й не повинні сприйматися як опис поточного стану проєкту.
+
+---
+
+## Серія публікацій у LinkedIn
+
+Проєкт також представлено у вигляді п'ятичастинної двомовної [серії публікацій у LinkedIn](linkedin_publication/README_publication.txt): п'ять дописів англійською та п'ять українською. Архів містить опубліковані тексти й відповідні візуальні матеріали.
 
 ---
 

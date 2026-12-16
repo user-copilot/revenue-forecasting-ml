@@ -1,0 +1,55 @@
+This is a bilingual project series. The English version is presented first, followed by the Ukrainian version.
+
+Revenue Forecasting for a Manufacturer with Approximately $20M in Annual Revenue | Part 1
+
+From the business question to model-ready data
+
+How can a manufacturer with approximately $20M in annual revenue forecast future revenue from historical data while accounting for uncertainty in business factors, including wartime conditions, changes in market demand, marketing, and economic recovery?
+
+That was the central business question behind this project.
+
+I built a revenue forecasting pipeline using a synthetic business dataset — not real company data.
+
+The dataset:
+
+- 94 monthly observations: January 2019 – October 2026.
+
+- Forecast period: November 2026 – December 2027.
+
+- Model target: monthly revenue, from which aggregate annual revenue is also calculated.
+
+Understanding the business scenario
+
+The synthetic data represents four phases:
+
+- Growth: January 2019 – January 2022.
+
+- Decline / War: February 2022 – September 2024.
+
+- Recovery: October 2024 – October 2026.
+
+- Forecast scenario: November 2026 – December 2027.
+
+Important: These periods are scenario assumptions embedded in the synthetic data. In particular, the recovery phase beginning in October 2024 is a scenario parameter, not a claim about the exact date when real economic recovery began.
+
+The first stage focused on understanding the data:
+
+- Examining historical revenue dynamics and trend changes.
+
+- Identifying seasonality and recurring monthly patterns.
+
+- Reviewing the structure and quality of the data.
+
+- Preparing time-based and historical features for forecasting.
+
+I then engineered features including calendar variables, lagged revenue, and rolling statistics. All features were designed to use only information available at the forecast date, avoiding future data leakage.
+
+Technology stack: Python, pandas, scikit-learn, and time-series analysis.
+
+The result was a model-ready dataset for comparing different forecasting approaches.
+
+In the next part: I’ll compare the forecasting models using walk-forward validation and explain why the most complex model is not necessarily the best choice.
+
+Project repository: https://github.com/user-copilot/revenue-forecasting-ml
+
+#RevenueForecasting #MachineLearning #TimeSeries #Python #DataScience

@@ -1,0 +1,13 @@
+Forecast horizon,Model,Validation windows,Validation MAE (USD),Selected
+1 month,Naive,34,183312.47,False
+1 month,Seasonal Naive,34,175803.32,False
+1 month,Ridge,34,131014.77,False
+1 month,Gradient Boosting,34,118840.77,True
+3 months,Naive,11,175165.87,False
+3 months,Seasonal Naive,11,173939.81,False
+3 months,Ridge,11,142904.99,False
+3 months,Gradient Boosting,11,136207.54,True
+12 months,Naive,2,165106.89,True
+12 months,Seasonal Naive,2,177853.74,False
+12 months,Ridge,2,223003.3,False
+12 months,Gradient Boosting,2,207669.57,False
